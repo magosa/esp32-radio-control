@@ -1,4 +1,4 @@
-import type { ExpressionId } from "./protocol";
+import type { ExpressionId, RobotDisplayId, SignageId } from "./protocol";
 
 export const EXPRESSIONS: readonly { id: ExpressionId; label: string; face: string }[] = [
   { id: "neutral", label: "通常", face: "😐" }, { id: "happy", label: "嬉しい", face: "😊" },
@@ -10,3 +10,33 @@ export const EXPRESSIONS: readonly { id: ExpressionId; label: string; face: stri
   { id: "shocked", label: "ショック", face: "😱" }, { id: "giveup", label: "ギブアップ", face: "😵" },
   { id: "shy", label: "照れる", face: "😳" }, { id: "composed", label: "余裕", face: "😌" },
 ];
+
+export const SIGNAGE_DISPLAYS: readonly { id: SignageId; label: string; badge: string }[] = [
+  { id: "evacuation", label: "火災・避難誘導", badge: "🚨" },
+  { id: "store", label: "店舗サイネージ", badge: "🏪" },
+  { id: "vip", label: "VIPお出迎え", badge: "👑" },
+  { id: "delivery", label: "商品到着", badge: "📦" },
+  { id: "charging", label: "充電共有中", badge: "⚡" },
+  { id: "cleaning_active", label: "清掃中", badge: "🧹" },
+  { id: "cleaning", label: "清掃完了", badge: "✨" },
+  { id: "standby", label: "待機中", badge: "🌙" },
+];
+
+export function isSignageId(id: string): id is SignageId {
+  return SIGNAGE_DISPLAYS.some((item) => item.id === id);
+}
+
+export function isRobotDisplayId(id: unknown): id is RobotDisplayId {
+  return typeof id === "string" && (
+    EXPRESSIONS.some((item) => item.id === id) ||
+    SIGNAGE_DISPLAYS.some((item) => item.id === id)
+  );
+}
+
+export function robotDisplayInfo(id: RobotDisplayId): { label: string; icon: string; kind: "expression" | "signage" } | undefined {
+  const expr = EXPRESSIONS.find((item) => item.id === id);
+  if (expr) return { label: expr.label, icon: expr.face, kind: "expression" };
+  const signage = SIGNAGE_DISPLAYS.find((item) => item.id === id);
+  if (signage) return { label: signage.label, icon: signage.badge, kind: "signage" };
+  return undefined;
+}

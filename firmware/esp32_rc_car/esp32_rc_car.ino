@@ -47,6 +47,7 @@
   #include <Arduino_GFX_Library.h>
 #endif
 #include <esp_mac.h> // esp_read_mac() : WiFi/BT初期化前でめEACアドレスを取得可能
+#include "signage_images.h"
 
 // ----------------------------------------------------------------------------
 // 表惁E��ンジンの型定義 (enum/struct) はファイル先頭で宣言しておく、E
@@ -785,6 +786,22 @@ float curEyeWidthScale = 1.0f, curEyeHeightScale = 1.0f, curEyeRadiusScale = 1.0
 float curEyeTired = 0.0f, curEyeAngry = 0.0f, curEyeHappy = 0.0f;
 
 // --- 表示レイアウト & 再描画制御 ---
+enum SignageImageId {
+  SIGNAGE_NONE = 0,
+  SIGNAGE_EVACUATION,
+  SIGNAGE_STORE,
+  SIGNAGE_VIP,
+  SIGNAGE_DELIVERY,
+  SIGNAGE_CHARGING,
+  SIGNAGE_CLEANING_ACTIVE,
+  SIGNAGE_CLEANING,
+  SIGNAGE_STANDBY
+};
+
+SignageImageId activeSignage = SIGNAGE_NONE;
+bool signageNeedsRedraw = false;
+bool wasShowingSignage = false;
+
 FaceLayoutMode lastFaceLayoutMode = LAYOUT_SPLIT;  // 直前フレームのレイアウト(切替検知用)
 bool fleetLayoutOverrideActive = false;            // フリートからのsetDisplayLayout指示が有効中か
 FaceLayoutMode fleetLayoutOverride = LAYOUT_SPLIT; // 有効時に強制するレイアウト
@@ -795,6 +812,10 @@ bool needFullClear = false;   // SHOCKEDフラチE��ュ後、次フレーム
 
 // 手動表惁E��ーバ�Eライドを設定すめE(Phase C: WebSocketの"setExpression"受信から呼び出し予宁E
 void setExpression(ExpressionId id, unsigned long durationMs) {
+  if (activeSignage != SIGNAGE_NONE) {
+    activeSignage = SIGNAGE_NONE;
+    forceFullRedraw = true;
+  }
   manualExpression = id;
   manualOverrideActive = true;
   manualOverrideUntil = millis() + (durationMs > 0 ? durationMs : DEFAULT_MANUAL_DURATION_MS);
@@ -1319,7 +1340,7 @@ void updateFace(FaceLayoutMode layout) {
     doc["type"] = "hello";
     doc["deviceId"] = deviceId;
     doc["name"] = effectiveDisplayName();
-    doc["fw"] = "4.2.0";
+    doc["fw"] = "4.3.2";
     JsonArray capabilities = doc.createNestedArray("capabilities");
     capabilities.add("drive");
     capabilities.add("display");
@@ -1413,14 +1434,44 @@ void updateFace(FaceLayoutMode layout) {
       setExpression(expressionIdFromString(expr), durationMs);
     } else if (strcmp(type, "setDisplayLayout") == 0) {
       const char* layoutStr = doc["layout"] | "auto";
-      if (strcmp(layoutStr, "split") == 0) {
+      if (strcmp(layoutStr, "evacuation") == 0) {
+        activeSignage = SIGNAGE_EVACUATION;
+        signageNeedsRedraw = true;
+      } else if (strcmp(layoutStr, "store") == 0) {
+        activeSignage = SIGNAGE_STORE;
+        signageNeedsRedraw = true;
+      } else if (strcmp(layoutStr, "vip") == 0) {
+        activeSignage = SIGNAGE_VIP;
+        signageNeedsRedraw = true;
+      } else if (strcmp(layoutStr, "delivery") == 0) {
+        activeSignage = SIGNAGE_DELIVERY;
+        signageNeedsRedraw = true;
+      } else if (strcmp(layoutStr, "charging") == 0) {
+        activeSignage = SIGNAGE_CHARGING;
+        signageNeedsRedraw = true;
+      } else if (strcmp(layoutStr, "cleaning_active") == 0) {
+        activeSignage = SIGNAGE_CLEANING_ACTIVE;
+        signageNeedsRedraw = true;
+      } else if (strcmp(layoutStr, "cleaning") == 0) {
+        activeSignage = SIGNAGE_CLEANING;
+        signageNeedsRedraw = true;
+      } else if (strcmp(layoutStr, "standby") == 0) {
+        activeSignage = SIGNAGE_STANDBY;
+        signageNeedsRedraw = true;
+      } else if (strcmp(layoutStr, "split") == 0) {
+        activeSignage = SIGNAGE_NONE;
         fleetLayoutOverride = LAYOUT_SPLIT;
         fleetLayoutOverrideActive = true;
+        forceFullRedraw = true;
       } else if (strcmp(layoutStr, "full") == 0) {
+        activeSignage = SIGNAGE_NONE;
         fleetLayoutOverride = LAYOUT_FULL_FACE;
         fleetLayoutOverrideActive = true;
+        forceFullRedraw = true;
       } else {
+        activeSignage = SIGNAGE_NONE;
         fleetLayoutOverrideActive = false; // "auto": 自動判定(起動直後分割/通常全画面/断絶時アラート)に戻す
+        forceFullRedraw = true;
       }
     }
     // "ping" はlastPacketTime更新のみで応答不要E(次回telemetryで生存確誁E
@@ -1706,30 +1757,49 @@ void loop() {
 #endif
 
   // ③ 画面レイアウトの判定 (通信断絶 > フリート指示 > 起動直後 > 通常の全画面顔)
-  FaceLayoutMode layout;
-  SplitBottomContent bottomContent;
-  resolveFaceLayout(layout, bottomContent);
-  if (layout != lastFaceLayoutMode) {
-    lastFaceLayoutMode = layout;
-    forceFullRedraw = true;
-  }
-
-  // ④ TFT定期更新: 表情画面(部分再描画/約16fps)は毎フレーム、分割時の下半分(約200ms周期)はそれより低頻度で更新する
-  if (now - lastFaceTime > FACE_INTERVAL_MS) {
-    lastFaceTime = now;
-    if (forceFullRedraw) {
-      display.fillScreen(ST77XX_BLACK);
-      forceFullRedraw = false;
+  if (isDeviceConnected && activeSignage != SIGNAGE_NONE) {
+    if (!wasShowingSignage || signageNeedsRedraw) {
+      const uint16_t* img = SIGNAGE_IMG_EVACUATION;
+      if (activeSignage == SIGNAGE_STORE) img = SIGNAGE_IMG_STORE;
+      else if (activeSignage == SIGNAGE_VIP) img = SIGNAGE_IMG_VIP;
+      else if (activeSignage == SIGNAGE_DELIVERY) img = SIGNAGE_IMG_DELIVERY;
+      else if (activeSignage == SIGNAGE_CHARGING) img = SIGNAGE_IMG_CHARGING;
+      else if (activeSignage == SIGNAGE_CLEANING_ACTIVE) img = SIGNAGE_IMG_CLEANING_ACTIVE;
+      else if (activeSignage == SIGNAGE_CLEANING) img = SIGNAGE_IMG_CLEANING;
+      else if (activeSignage == SIGNAGE_STANDBY) img = SIGNAGE_IMG_STANDBY;
+      display.drawRGBBitmap(0, 0, img, SIGNAGE_IMG_W, SIGNAGE_IMG_H);
+      wasShowingSignage = true;
+      signageNeedsRedraw = false;
     }
-    updateFace(layout);
-  }
-  if (layout == LAYOUT_SPLIT && (now - lastDisplayTime > DISPLAY_INTERVAL_MS)) {
-    lastDisplayTime = now;
+  } else {
+    if (wasShowingSignage) {
+      wasShowingSignage = false;
+      forceFullRedraw = true;
+    }
+    FaceLayoutMode layout;
+    SplitBottomContent bottomContent;
+    resolveFaceLayout(layout, bottomContent);
+    if (layout != lastFaceLayoutMode) {
+      lastFaceLayoutMode = layout;
+      forceFullRedraw = true;
+    }
+
+    if (now - lastFaceTime > FACE_INTERVAL_MS) {
+      lastFaceTime = now;
+      if (forceFullRedraw) {
+        display.fillScreen(ST77XX_BLACK);
+        forceFullRedraw = false;
+      }
+      updateFace(layout);
+    }
+    if (layout == LAYOUT_SPLIT && (now - lastDisplayTime > DISPLAY_INTERVAL_MS)) {
+      lastDisplayTime = now;
 #if DISPLAY_ORIENTATION == ORIENT_LANDSCAPE
-    updateSplitSides(bottomContent);
+      updateSplitSides(bottomContent);
 #else
-    updateSplitBottom(bottomContent);
+      updateSplitBottom(bottomContent);
 #endif
+    }
   }
 
   // CPUタスク刁E��替え�E隙間を確俁E

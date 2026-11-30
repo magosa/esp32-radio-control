@@ -1,6 +1,6 @@
 import { useId, useMemo, type ReactNode } from "react";
 import { layoutCue, layoutCues, CUE_ROUTE_STROKE_MM, CUE_STROKE_MM, type CueShape } from "@/scene/cueLayout";
-import { EXPRESSIONS } from "@/fleet/expressions";
+import { robotDisplayInfo } from "@/fleet/expressions";
 import { mergedDoors } from "@/scene/equipment";
 import { regionBounds, roomAnchor, roomLabelsVisible } from "@/scene/floorPlan";
 import { MAP_COLORS } from "@/scene/mapColors";
@@ -215,8 +215,18 @@ function Actor({ actor, selected }: { actor: SceneActor; selected?: boolean }) {
         fill={MAP_COLORS.robotBody} stroke={MAP_COLORS.robotOutline} strokeWidth={2} />
       <path d={`M0 0L${arrow.tip.x} ${arrow.tip.y}M${arrow.barbs[0].x} ${arrow.barbs[0].y}L${arrow.tip.x} ${arrow.tip.y}L${arrow.barbs[1].x} ${arrow.barbs[1].y}`}
         fill="none" stroke={MAP_COLORS.robotOutline} strokeWidth={3} strokeLinecap="round" strokeLinejoin="round" />
-      {actor.expression && <text data-part="robot-expression" data-expression={actor.expression} x={0} y={-half - 12}
-        textAnchor="middle" fontSize={30}>{EXPRESSIONS.find((item) => item.id === actor.expression)?.face}</text>}
+      {actor.expression && (() => {
+        const display = robotDisplayInfo(actor.expression);
+        if (!display) return null;
+        if (display.kind === "signage") {
+          return <g data-part="robot-expression" data-expression={actor.expression} data-display-kind="signage">
+            <rect x={-52} y={-half - 34} width={104} height={24} rx={6} fill="#0f172a" stroke="#38bdf8" strokeWidth={1.5} opacity={0.95} />
+            <text x={0} y={-half - 17} textAnchor="middle" fontSize={13} fill="#f8fafc" fontWeight={600}>{display.icon} {display.label}</text>
+          </g>;
+        }
+        return <text data-part="robot-expression" data-expression={actor.expression} x={0} y={-half - 12}
+          textAnchor="middle" fontSize={30}>{display.icon}</text>;
+      })()}
     </g>
   );
 }

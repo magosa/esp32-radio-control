@@ -1,7 +1,7 @@
 import type { Edge } from "./grid";
 import type { SceneNavigation } from "./navigation";
 import type { EditGridMm } from "./units";
-import type { ExpressionId } from "../fleet/protocol";
+import type { RobotDisplayId } from "../fleet/protocol";
 
 export const SCENE_SCHEMA = "fleet-scene/v1";
 
@@ -142,7 +142,7 @@ export interface Action {
 
 export interface ExpressionCue {
   id: string;
-  expression: ExpressionId;
+  expression: RobotDisplayId;
   position: number;
   runSeconds: number;
 }

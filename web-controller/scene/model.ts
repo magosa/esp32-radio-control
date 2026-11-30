@@ -5,7 +5,7 @@ import { equipmentTargets, mergedDoors } from "./equipment";
 import { defaultId, type IdFactory } from "./ids";
 import { buildNavigation } from "./navigation";
 import { validatePresentation } from "./presentation";
-import { EXPRESSIONS } from "../fleet/expressions";
+import { isRobotDisplayId } from "../fleet/expressions";
 import {
   SCENE_SCHEMA,
   type Action,
@@ -273,7 +273,7 @@ function validateMap(map: unknown, identifier: (id: unknown, label: string) => v
       for (const expression of track.expressions as unknown[]) {
         check(isObj(expression), "expression must be an object");
         identifier(expression.id, "expression");
-        check(EXPRESSIONS.some((item) => item.id === expression.expression), "expression is invalid");
+        check(isRobotDisplayId(expression.expression), "expression is invalid");
         time(expression.position, "expression.position");
         num(expression.runSeconds, 0.1, MAX_SECONDS, "expression.runSeconds");
         check((expression.position as number) + (expression.runSeconds as number) <= MAX_SECONDS, "expression end exceeds 86400 seconds");

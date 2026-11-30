@@ -8,7 +8,7 @@ import {
 } from "lucide-react";
 import { useFleetSocket, type VehicleImage } from "@/hooks/useFleetSocket";
 import type { DriveCommand, ExpressionId, DisplayLayoutMode, VehicleState, VehicleTelemetry } from "@/fleet/protocol";
-import { EXPRESSIONS } from "@/fleet/expressions";
+import { EXPRESSIONS, SIGNAGE_DISPLAYS } from "@/fleet/expressions";
 import { isRunActive } from "@/scene/runTypes";
 import styles from "../console.module.css";
 
@@ -259,6 +259,12 @@ export default function ControlPage() {
               <label>画面レイアウト<select aria-label="画面レイアウト" defaultValue="" disabled={!connected || !targets.length || targets.some((vehicle) => vehicle.status !== "online")}
                 onChange={(event) => { if (event.target.value) requestDisplayLayout(JSON.parse(targetKey), event.target.value as DisplayLayoutMode); event.target.value = ""; }}>
                 <option value="" disabled>レイアウトを送信…</option><option value="split">分割</option><option value="full">全画面</option><option value="auto">自動</option>
+              </select></label>
+              <label>サイネージ表示<select aria-label="サイネージ表示" defaultValue="" disabled={!connected || !targets.length || targets.some((vehicle) => vehicle.status !== "online")}
+                onChange={(event) => { if (event.target.value) requestDisplayLayout(JSON.parse(targetKey), event.target.value as DisplayLayoutMode); event.target.value = ""; }}>
+                <option value="" disabled>サイネージを送信…</option>
+                {SIGNAGE_DISPLAYS.map((item) => <option key={item.id} value={item.id}>{item.label}</option>)}
+                <option value="auto">顔表示に戻す（自動）</option>
               </select></label>
             </details>}
             {selectionMode === "single" && focused && focusedRobot && <details className={styles.settings}>

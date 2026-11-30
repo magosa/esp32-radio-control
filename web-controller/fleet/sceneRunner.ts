@@ -6,8 +6,9 @@ import {
   idleSnapshot, type HaltKind, type InitialMismatch, type PositionState, type RobotRunStatus, type RunCheck, type RunCondition, type RunLogEntry,
   type RunResultFile, type RunResultRow, type RunRobot, type RunSnapshot,
 } from "../scene/runTypes";
+import { isSignageId } from "./expressions";
 import { control, DRIVE_LIMITS, GEOFENCE_SAFE_MARGIN_MM, STOP, type AdaptiveRuntimeContext, type Drive } from "./motionController";
-import type { PoseStateMessage, RobotDefinition, RobotMotionCalibration, RobotPoseState } from "./protocol";
+import type { DisplayLayoutMode, ExpressionId, PoseStateMessage, RobotDefinition, RobotMotionCalibration, RobotPoseState } from "./protocol";
 import { BAND_HALF_MM, CONFLICT_MM, decide, distance, findConflicts, findEvasion, hasPassed, type Mover } from "./trafficManager";
 import type { RunEvasion } from "../scene/runTypes";
 
@@ -30,6 +31,8 @@ const EPS = 1e-6;
 export interface RunnerDeps {
   now(): number;
   sendDrive(deviceId: string, drive: Drive): void;
+  sendExpression?(deviceId: string, expression: ExpressionId, durationMs?: number): void;
+  sendDisplayLayout?(deviceId: string, layout: DisplayLayoutMode): void;
   // The exhibit screen follows this clock: scene time, and whether it is advancing.
   onClock?(position: number, running: boolean): void;
 }
@@ -109,6 +112,8 @@ interface Bot {
   lastMotionKind: "linear" | "turn" | null;
   // 直前の駆動パルス開始時の姿勢と予測移動量（整定完了後に実移動量と比較して自動学習する）
   pendingObservation: PulseObservation | null;
+  // 直近に実機ディスプレイへ送信した表示キュー（`${cue.id}:${cue.expression}`）
+  lastDisplayCue: string | null;
 }
 
 const sameDrive = (a: Drive | null, b: Drive) =>
@@ -169,7 +174,7 @@ export class SceneRunner {
       track, slot: idx + 1, resolvedRobotId: track.robotId?.trim() || null,
       arrivals: new Map(), waited: new Map(), within: null, stuck: null, lost: null, lastDrive: null, lastSentAt: 0,
       spinStartedAt: null, spinPauseUntil: null, drivePulseStartedAt: null, drivePauseUntil: null, positionLostAt: null, aligningYaw: false,
-      consecutiveLinearSteps: 0, dynamicTrimRatio: 0, dynamicSpeedScale: 1.0, stallBoostPwm: 0, pauseWaitFreshAfter: null, contCheck: null, lastMotionKind: null, pendingObservation: null,
+      consecutiveLinearSteps: 0, dynamicTrimRatio: 0, dynamicSpeedScale: 1.0, stallBoostPwm: 0, pauseWaitFreshAfter: null, contCheck: null, lastMotionKind: null, pendingObservation: null, lastDisplayCue: null,
       position: { state: "waiting", detail: "", startedAt: null }, positionPath: [], positionReplans: 0, status: "idle", posErr: null, yawErr: null, pose: null, priority: null, goalEntry: null, motion: null,
       moves: this.plan!.entries.filter((e) => e.track === track && e.action.type === "move" && !e.blocked && e.outcome === "success" && e.start !== null)
         .sort((a, b) => a.start! - b.start!),
@@ -237,10 +242,12 @@ export class SceneRunner {
       bot.contCheck = null;
       bot.lastMotionKind = null;
       bot.pendingObservation = null;
+      bot.lastDisplayCue = null;
     }
     this.phase = "running";
     this.clock = 0;
     this.startedAt = this.deps.now();
+    this.syncDisplays(0);
     this.note("info", "開始");
     this.deps.onClock?.(0, true);
     return null;
@@ -269,6 +276,7 @@ export class SceneRunner {
   abort(): string | null {
     if (this.phase === "idle" || this.phase === "finished" || this.phase === "aborted") return "実行していません。";
     this.stopAll(true);
+    this.resetSignageDisplays();
     this.positioning = { active: false, avoidWalls: true };
     this.endedAt = this.deps.now();
     this.phase = "aborted";
@@ -805,6 +813,7 @@ export class SceneRunner {
 
     this.negotiate(now);
     if (this.phase === "halted") return;
+    this.syncDisplays(t);
     let lostCap = false;
     const field = input.poses.field;
 
@@ -1076,8 +1085,45 @@ export class SceneRunner {
     return `${this.bots.filter((b) => b.lost).map((b) => b.track.name).join("、")} を見失いました`;
   }
 
+  private syncDisplays(t: number): void {
+    for (const bot of this.bots) {
+      const deviceId = bot.pose?.deviceId;
+      if (!deviceId) continue;
+      const cue = [...(bot.track.expressions ?? [])]
+        .filter((item) => item.position <= t && t < item.position + item.runSeconds)
+        .sort((a, b) => b.position - a.position)[0];
+      const nextKey = cue ? `${cue.id}:${cue.expression}` : null;
+      if (nextKey === bot.lastDisplayCue) continue;
+      const prevExpr = bot.lastDisplayCue ? bot.lastDisplayCue.slice(bot.lastDisplayCue.indexOf(":") + 1) : "";
+      const prevWasSignage = isSignageId(prevExpr);
+      bot.lastDisplayCue = nextKey;
+      if (cue) {
+        if (isSignageId(cue.expression)) {
+          this.deps.sendDisplayLayout?.(deviceId, cue.expression);
+        } else {
+          const remainMs = Math.max(200, Math.round((cue.position + cue.runSeconds - t) * 1000));
+          this.deps.sendExpression?.(deviceId, cue.expression, remainMs);
+        }
+      } else if (prevWasSignage) {
+        this.deps.sendDisplayLayout?.(deviceId, "auto");
+      }
+    }
+  }
+
+  private resetSignageDisplays(): void {
+    for (const bot of this.bots) {
+      const deviceId = bot.pose?.deviceId;
+      const prevExpr = bot.lastDisplayCue ? bot.lastDisplayCue.slice(bot.lastDisplayCue.indexOf(":") + 1) : "";
+      if (deviceId && isSignageId(prevExpr)) {
+        this.deps.sendDisplayLayout?.(deviceId, "auto");
+      }
+      bot.lastDisplayCue = null;
+    }
+  }
+
   private finish(): void {
     this.stopAll(true);
+    this.resetSignageDisplays();
     this.endedAt = this.deps.now();
     this.phase = "finished";
     this.evasions = [];

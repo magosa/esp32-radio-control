@@ -4,7 +4,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { availableTypes, setMotion, validateAction } from "@/scene/actionEdit";
 import { newAction } from "@/scene/model";
 import { equipmentTargets } from "@/scene/equipment";
-import { EXPRESSIONS } from "@/fleet/expressions";
+import { EXPRESSIONS, SIGNAGE_DISPLAYS, robotDisplayInfo } from "@/fleet/expressions";
 import { defaultId } from "@/scene/ids";
 import { MAX_SECONDS } from "@/scene/model";
 import { actionPreview, compilePlan } from "@/scene/timedPlan";
@@ -268,31 +268,34 @@ function SequenceEditor({ map, edit, request, requestPick, onClose, opened }: Se
           </div>
         </div>
         {robot && <section className={styles.seqList} aria-label="表情の設定">
-          <h3>表情</h3>
-          <p>シーンのプレビュー専用です。実機には送信しません。重なった場合は開始が最も遅い表情、同時開始なら先に追加した表情を表示します。</p>
+          <h3>画面表示</h3>
+          <p>シーンのプレビューと実機実行時に表示します。重なった場合は開始が最も遅い設定、同時開始なら先に追加した設定を表示します。</p>
           <ul className={styles.seqRows}>
-            {expressions.map((cue) => <li key={cue.id} className={styles.seqRow} data-active={cue.id === expressionId}>
-              <button type="button" className={styles.seqSelect} onClick={() => setExpressionId(cue.id)}>
-                <span>{EXPRESSIONS.find((item) => item.id === cue.expression)?.face} {EXPRESSIONS.find((item) => item.id === cue.expression)?.label}</span>
-                <small>{fmt(cue.position)}〜{fmt(cue.position + cue.runSeconds)}秒</small>
-              </button>
-              <button type="button" className={styles.seqIcon} aria-label="表情を削除" onClick={() => {
-                change((current) => ({ ...current, expressions: (current.expressions ?? []).filter((item) => item.id !== cue.id) }));
-                if (expressionId === cue.id) setExpressionId(null);
-              }}>削除</button>
-            </li>)}
+            {expressions.map((cue) => {
+              const info = robotDisplayInfo(cue.expression);
+              return <li key={cue.id} className={styles.seqRow} data-active={cue.id === expressionId}>
+                <button type="button" className={styles.seqSelect} onClick={() => setExpressionId(cue.id)}>
+                  <span>{info?.icon} {info?.label}</span>
+                  <small>{fmt(cue.position)}〜{fmt(cue.position + cue.runSeconds)}秒</small>
+                </button>
+                <button type="button" className={styles.seqIcon} aria-label="表情を削除" onClick={() => {
+                  change((current) => ({ ...current, expressions: (current.expressions ?? []).filter((item) => item.id !== cue.id) }));
+                  if (expressionId === cue.id) setExpressionId(null);
+                }}>削除</button>
+              </li>;
+            })}
           </ul>
           <button type="button" className={styles.seqAdd} onClick={() => {
             const cue: ExpressionCue = { id: defaultId(), expression: "neutral", position: 0, runSeconds: 3 };
             change((current) => ({ ...current, expressions: [...(current.expressions ?? []), cue] }));
             setExpressionId(cue.id);
-          }}>＋ 表情</button>
+          }}>＋ 画面表示</button>
           {selectedExpression && <>
-            <label className={styles.field}><span>表情の開始（秒）</span>
+            <label className={styles.field}><span>表示の開始（秒）</span>
               <input type="number" min={0} step="any" value={Number.isFinite(selectedExpression.position) ? selectedExpression.position : ""}
                 onChange={(event) => updateExpression(selectedExpression.id, { position: event.target.value === "" ? NaN : Number(event.target.value) })} />
             </label>
-            <label className={styles.field}><span>表情の表示時間（秒）</span>
+            <label className={styles.field}><span>表示時間（秒）</span>
               <input type="number" min={0.1} step="any" value={Number.isFinite(selectedExpression.runSeconds) ? selectedExpression.runSeconds : ""}
                 onChange={(event) => updateExpression(selectedExpression.id, { runSeconds: event.target.value === "" ? NaN : Number(event.target.value) })} />
             </label>
@@ -301,6 +304,13 @@ function SequenceEditor({ map, edit, request, requestPick, onClose, opened }: Se
                 <input type="radio" name="expression" value={item.id} checked={selectedExpression.expression === item.id}
                   onChange={() => updateExpression(selectedExpression.id, { expression: item.id })} />
                 <span aria-hidden="true">{item.face}</span><small>{item.label}</small>
+              </label>)}
+            </fieldset>
+            <fieldset className={styles.signageGrid}><legend>サイネージを選択</legend>
+              {SIGNAGE_DISPLAYS.map((item) => <label key={item.id} className={styles.signageChoice}>
+                <input type="radio" name="expression" value={item.id} checked={selectedExpression.expression === item.id}
+                  onChange={() => updateExpression(selectedExpression.id, { expression: item.id })} />
+                <span aria-hidden="true">{item.badge}</span><small>{item.label}</small>
               </label>)}
             </fieldset>
           </>}

@@ -64,8 +64,11 @@
 .seqWorkspace { display: grid; grid-template-columns: minmax(240px, 300px) minmax(0, 1fr); gap: 12px; align-items: start; min-width: 0; }
 .seqWorkspaceRobot { grid-template-columns: minmax(200px, 260px) minmax(230px, 300px) minmax(0, 1fr); }
 .expressionGrid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 4px; padding: 6px; border: 1px solid var(--line); }
-.expressionChoice { display: grid; justify-items: center; gap: 2px; text-align: center; font-size: var(--text-meta); }
+.signageGrid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px; padding: 6px; border: 1px solid var(--line); }
+.expressionChoice { display: grid; justify-items: center; gap: 2px; text-align: center; font-size: var(--text-meta); cursor: pointer; }
 .expressionChoice span { font-size: 30px; }
+.signageChoice { display: flex; align-items: center; gap: 6px; padding: 4px 6px; border-radius: 6px; font-size: var(--text-meta); cursor: pointer; }
+.signageChoice span { font-size: 18px; }
 .seqList { display: grid; gap: 8px; min-width: 0; }
 .seqRows { display: grid; gap: 6px; margin: 0; padding: 0; list-style: none; }
 .seqRow {

@@ -149,9 +149,9 @@ test("robot expression is independently configured and previewed through save an
   const expression = await dialog.getByRole("region", { name: "表情の設定" }).boundingBox();
   const map = await dialog.locator('svg[role="img"]').boundingBox();
   expect(expression!.x + expression!.width).toBeLessThanOrEqual(map!.x);
-  await dialog.getByRole("button", { name: "＋ 表情" }).click();
-  await dialog.getByLabel("表情の開始（秒）").fill("2");
-  await dialog.getByLabel("表情の表示時間（秒）").fill("3");
+  await dialog.getByRole("button", { name: "＋ 画面表示" }).click();
+  await dialog.getByLabel("表示の開始（秒）").fill("2");
+  await dialog.getByLabel("表示時間（秒）").fill("3");
   await dialog.getByRole("radio", { name: "嬉しい" }).check();
   await dialog.getByRole("button", { name: "適用" }).click();
   await expect(dialog).toBeHidden();

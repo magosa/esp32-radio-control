@@ -13,7 +13,7 @@ import type {
   Action, ActionType, CoordinateMode, DisplayTemplate, HatchStyle, Pose, RobotRole, RoomState, SceneMap, Track, TrackKind,
 } from "./types";
 import { normalizeYaw, shortestTurn } from "./units";
-import type { ExpressionId } from "../fleet/protocol";
+import type { RobotDisplayId } from "../fleet/protocol";
 
 export interface PlanPose extends Point {
   yaw: number;
@@ -55,7 +55,7 @@ export interface SceneActor extends PlanPose {
   roomId: string;
   aggregated: boolean;
   moving: boolean;
-  expression?: ExpressionId;
+  expression?: RobotDisplayId;
 }
 
 export interface SceneDisplay {

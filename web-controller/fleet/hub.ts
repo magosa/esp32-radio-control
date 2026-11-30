@@ -72,6 +72,8 @@ export class FleetHub {
     this.runner = new SceneRunner({
       now: () => Date.now(),
       sendDrive: (deviceId, drive) => this.sendDriveToDevice(deviceId, drive.cmd, drive.speedL, drive.speedR, drive.durationMs),
+      sendExpression: (deviceId, expression, durationMs) => this.sendExpressionToDevice(deviceId, expression, durationMs),
+      sendDisplayLayout: (deviceId, layout) => this.sendDisplayLayoutToDevice(deviceId, layout),
       onClock: (position, running) => this.followRunClock(position, running),
     });
     this.routeEngine = new RouteEngine({

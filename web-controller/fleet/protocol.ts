@@ -144,9 +144,23 @@ export interface SetExpressionMessage {
   durationMs?: number;
 }
 
-// 画面レイアウトの指定 (esp32_rc_car.ino の FaceLayoutMode/fleetLayoutOverride と同期させること)
-// "split": 上半分顔+下半分センサー情報 / "full": 顔のみ全画面 / "auto": ファームウェアの自動判定に戻す
-export type DisplayLayoutMode = "split" | "full" | "auto";
+// 画面レイアウト・サイネージの指定 (esp32_rc_car.ino の FaceLayoutMode/activeSignage と同期させること)
+// "split": 上半分顔+下半分センサー情報 / "full": 顔のみ全画面 / "auto": 自動判定に戻す
+// "evacuation": 火災・避難誘導サイネージ / "store": 店舗サイネージ / "vip": VIPお出迎えサイネージ
+export type SignageId =
+  | "evacuation"
+  | "store"
+  | "vip"
+  | "delivery"
+  | "charging"
+  | "cleaning_active"
+  | "cleaning"
+  | "standby";
+
+export type DisplayLayoutMode = "split" | "full" | "auto" | SignageId;
+
+// ロボットディスプレイに時間指定で表示できる対象（表情またはサイネージ画像）
+export type RobotDisplayId = ExpressionId | SignageId;
 
 export interface SetDisplayLayoutMessage {
   type: "setDisplayLayout";
