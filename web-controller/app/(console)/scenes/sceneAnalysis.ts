@@ -4,7 +4,9 @@ import type { SceneMap } from "@/scene/types";
 function analyze(map: SceneMap) {
   const plan = compilePlan(map);
   const done = samplePlan(plan, plan.duration);
-  return { plan, duration: plan.duration, states: done.actionStates, warnings: done.warnings, errors: done.errors };
+  const duration = Math.max(plan.duration, ...map.tracks.filter((track) => track.kind === "robot" && !track.muted)
+    .flatMap((track) => (track.expressions ?? []).map((cue) => cue.position + cue.runSeconds)));
+  return { plan, duration, states: done.actionStates, warnings: done.warnings, errors: done.errors };
 }
 
 // Scene edits replace the map object; views of the same immutable map share one analysis.

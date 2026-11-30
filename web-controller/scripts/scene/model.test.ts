@@ -65,6 +65,15 @@ test("sample project with tracks, rooms and doors is valid", () => {
   assert.equal(room.actions[1].position, room.actions[0].runSeconds);
 });
 
+test("room labels validate their position and font size without changing legacy rooms", () => {
+  const project = sample();
+  project.maps[0].rooms[0].label = { x: 0, y: 620, fontSize: 200 };
+  assert.doesNotThrow(() => validateProject(project));
+  rejects((_, map) => { map.rooms[0].label = { x: 1101, y: 0, fontSize: 12 }; }, /room.label.x/);
+  rejects((_, map) => { map.rooms[0].label = { x: 0, y: 0, fontSize: 0 }; }, /room.label.fontSize/);
+  rejects((_, map) => { map.rooms[0].label = { x: 0, y: NaN, fontSize: 12 }; }, /room.label.y/);
+});
+
 test("rejects wrong schema", () => {
   rejects((p) => { (p as { schema: string }).schema = "robot-scene/v5"; }, /schema/);
 });
@@ -136,6 +145,16 @@ test("rejects yaw -180 and coordinates outside the drawable area", () => {
   rejects((_, m) => { m.tracks[0].actions[0].yaw = -180; }, /yaw/);
   rejects((_, m) => { m.tracks[0].actions[0].x = 1100.1; }, /x/);
   rejects((_, m) => { m.tracks[0].initial!.y = 621; }, /y/);
+});
+
+test("rotation actions accept and preserve -180 degrees, while out-of-range angles are rejected", () => {
+  const project = sample();
+  const action = project.maps[0].tracks[0].actions[0];
+  action.motion = "rotate";
+  action.yaw = -180;
+  assert.equal(validateProject(JSON.parse(JSON.stringify(projectForSave(project)))).maps[0].tracks[0].actions[0].yaw, -180);
+  action.yaw = -180.01;
+  assert.throws(() => validateProject(project), /yaw/);
 });
 
 test("rejects join actions and trigger properties", () => {
@@ -260,7 +279,7 @@ test("all new kinds and actions validate; defaults are unique, chain locally, an
   map.floorPlan = { walls: [], furniture: [], doors: [{ id: "equipment-door", roomId: "room-a", cell: 0, edge: "left" }] };
   const pairs: Record<TrackKind, [ActionType, ActionType]> = {
     robot: ["move", "move"], human: ["move", "move"], room: ["event-start", "event-end"], display: ["show", "hide"],
-    door: ["door-open", "door-open"],
+    door: ["door-open", "door-open"], event: ["event-display", "event-display"],
   };
   for (const kind of Object.keys(KINDS) as TrackKind[]) {
     const before = structuredClone(map);

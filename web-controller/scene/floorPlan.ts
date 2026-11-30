@@ -9,6 +9,10 @@ export interface Bounds {
   height: number;
 }
 
+export function roomLabelsVisible(map: Pick<SceneMap, "rooms" | "floorPlan">): boolean {
+  return map.floorPlan?.showRoomLabels ?? map.rooms.some((room) => room.label !== undefined);
+}
+
 const EDGES: readonly string[] = ["top", "bottom", "left", "right"];
 // Upstream 12 ratio units.
 const MIN_DOOR_MM = 8;

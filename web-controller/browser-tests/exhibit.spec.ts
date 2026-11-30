@@ -1,6 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import { connectRobot, exhibitCommand, startLocalizer } from "./fleet-sim";
-import { cellsOf, openSeeded, pixelAt, seedMap } from "./helpers";
+import { cellsOf, openSeeded, pixelAt, seedMap, waitSaved } from "./helpers";
 import { act, track } from "./timeline-fixture";
 
 test.describe.configure({ mode: "serial" });
@@ -80,6 +80,75 @@ test("the operator sends a map to the exhibit; the screen shows it without the r
   await expect(screen.locator('[data-scenario-cue="notice"]')).toHaveCount(1);
   await expect(screen.getByText("H label")).toBeVisible();
   await screen.screenshot({ path: "test-results/exhibit-map.png" });
+});
+
+test("elevator walls and the door opening match on the stage and exhibit", async ({ page, context }) => {
+  const doors = Array.from({ length: 7 }, (_, index) => ({
+    id: `door-${index}`, roomId: "r1", cell: 2 * 55 + 2 + index, edge: "bottom",
+  }));
+  const map = { ...exhibitMap(), rooms: [{ ...room, appearance: "elevator" }],
+    floorPlan: { doors, furniture: [], walls: [] } };
+  const screen = await context.newPage();
+  await exhibitPage(screen);
+  await openSeeded(page, [map], 1280);
+  await page.getByRole("button", { name: "展示 ▾" }).click();
+  await page.getByRole("button", { name: "この地図を展示に出す" }).click();
+  const stageWalls = page.locator('[data-part="elevator-walls"] line');
+  const exhibitWalls = screen.locator('[data-part="elevator-walls"] line');
+  await expect(stageWalls).toHaveCount(147);
+  await expect(exhibitWalls).toHaveCount(147);
+  const geometry = (nodes: SVGLineElement[]) => nodes.map((line) =>
+    ["x1", "y1", "x2", "y2"].map((attribute) => Number(line.getAttribute(attribute))));
+  const stage = await stageWalls.evaluateAll(geometry);
+  expect(await exhibitWalls.evaluateAll(geometry)).toEqual(stage);
+  expect(stage).toContainEqual([40, 580, 44, 580]);
+  expect(stage).toContainEqual([176, 580, 180, 580]);
+  expect(stage.some(([x1, y1, x2, y2]) => y1 === 580 && y2 === 580 && x1 < 176 && x2 > 44)).toBe(false);
+});
+
+test("edited room labels appear on the exhibit and respect the visibility toggle", async ({ page, context }) => {
+  const map = { ...exhibitMap(), rooms: [{ ...room, label: { x: 400, y: 230, fontSize: 26 } }] };
+  const screen = await context.newPage();
+  await exhibitPage(screen);
+  await openSeeded(page, [map], 1280);
+  await page.getByRole("button", { name: "展示 ▾" }).click();
+  await page.getByRole("button", { name: "この地図を展示に出す" }).click();
+  const label = screen.locator('[data-room-label-id="r1"]');
+  await expect(label).toBeVisible();
+  await expect(label).toHaveAttribute("x", "400");
+  await expect(label).toHaveAttribute("y", "390");
+  await expect(label).toHaveAttribute("font-size", "26");
+
+  const editor = page.getByRole("dialog", { name: "マップを編集" });
+  await page.getByRole("button", { name: "マップを編集", exact: true }).click();
+  const toggle = editor.getByRole("button", { name: "部屋名を表示", exact: true });
+  await expect(toggle).toHaveAttribute("aria-pressed", "true");
+  await toggle.click();
+  await editor.getByRole("button", { name: "マップに適用", exact: true }).click();
+  await waitSaved(page);
+  await expect(label).toHaveCount(0, { timeout: 10_000 });
+
+  await page.getByRole("button", { name: "マップを編集", exact: true }).click();
+  await expect(toggle).toHaveAttribute("aria-pressed", "false");
+  await toggle.click();
+  await editor.getByRole("button", { name: "マップに適用", exact: true }).click();
+  await waitSaved(page);
+  await expect(label).toBeVisible({ timeout: 10_000 });
+  await expect(label).toHaveAttribute("font-size", "26");
+});
+
+test("default room label size matches the scene stage on the exhibit", async ({ page, context }) => {
+  const map = { ...exhibitMap(), floorPlan: { doors: [], furniture: [], walls: [], showRoomLabels: true } };
+  const screen = await context.newPage();
+  await exhibitPage(screen);
+  await openSeeded(page, [map], 1280);
+  const stageLabel = page.getByRole("region", { name: "マップ", exact: true }).locator('[data-room-label-id="r1"]');
+  await expect(stageLabel).toBeVisible();
+  const fontSize = await stageLabel.getAttribute("font-size");
+  expect(fontSize).not.toBeNull();
+  await page.getByRole("button", { name: "展示 ▾" }).click();
+  await page.getByRole("button", { name: "この地図を展示に出す" }).click();
+  await expect(screen.locator('[data-room-label-id="r1"]')).toHaveAttribute("font-size", fontSize!);
 });
 
 test("the map fills the surface from its bottom-left corner and the strip beyond it stays black", async ({ page, context }) => {

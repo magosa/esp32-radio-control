@@ -59,6 +59,7 @@ function Editor({ map, onApply, onClose }: Omit<MapEditorDialogProps, "open">) {
     event.preventDefault();
     // The page behind the dialog listens on window for the same keys.
     event.stopPropagation();
+    if (session.eraseConfirmation()) return;
     if (action === "undo") session.undo(); else session.redo();
   };
 
@@ -69,7 +70,8 @@ function Editor({ map, onApply, onClose }: Omit<MapEditorDialogProps, "open">) {
     onKeyDown={onKeyDown}
     onCancel={(event) => {
       event.preventDefault();
-      if (confirming) setConfirming(false);
+      if (session.eraseConfirmation()) session.confirmErase(false);
+      else if (confirming) setConfirming(false);
       else if (session.stroke()) session.strokeCancel();
       else requestClose();
     }}>
@@ -106,6 +108,16 @@ function Editor({ map, onApply, onClose }: Omit<MapEditorDialogProps, "open">) {
         <div className={styles.row}>
           <button type="button" className={consoleStyles.primary} autoFocus onClick={() => setConfirming(false)}>編集を続ける</button>
           <button type="button" className={consoleStyles.secondary} onClick={onClose}>破棄して閉じる</button>
+        </div>
+      </div>
+    </div>}
+    {session.eraseConfirmation() && <div className={styles.confirm} role="alertdialog" aria-labelledby="me-erase-title">
+      <div className={styles.confirmBox}>
+        <h3 id="me-erase-title">関連データを確認</h3>
+        <p>{session.eraseConfirmation()}</p>
+        <div className={styles.row}>
+          <button type="button" className={consoleStyles.secondary} autoFocus onClick={() => session.confirmErase(false)}>キャンセル</button>
+          <button type="button" className={consoleStyles.primary} onClick={() => session.confirmErase(true)}>領域を消去</button>
         </div>
       </div>
     </div>}

@@ -1,7 +1,7 @@
 import { boundaryEdge, furnitureCells, regionBounds, validateFloorPlan, type Bounds } from "./floorPlan";
 import { edgePoints, mergedDoors, type MergedDoor } from "./equipment";
-import type { Edge } from "./grid";
-import type { Door, Furniture, SceneMap, Segment, Wall } from "./types";
+import { cellNeighbor, type Edge } from "./grid";
+import type { Door, Furniture, Room, SceneMap, Segment, Wall } from "./types";
 import { AREA_HEIGHT_MM, AREA_WIDTH_MM, CELL_COUNT, CELL_MM, COLUMNS, ROWS } from "./units";
 
 export const NAVIGATION_SCHEMA = "fleet-floor-navigation/v1";
@@ -49,6 +49,16 @@ export interface SceneNavigation {
 const EDGES: readonly Edge[] = ["top", "bottom", "left", "right"];
 const isSegmentDoor = (door: Door) => Object.hasOwn(door, "x1");
 
+function addBoundaryWalls(room: Room, owners: Map<number, string>, corridors: Set<string>, walls: Map<string, Segment>): void {
+  for (const cell of room.cells) for (const edge of EDGES) {
+    if (!boundaryEdge(room, cell, edge)) continue;
+    const neighbor = owners.get(cellNeighbor(cell, edge));
+    if (room.kind === "corridor" && neighbor && corridors.has(neighbor)) continue;
+    const [x1, y1, x2, y2] = edgePoints(cell, edge);
+    walls.set([x1, y1, x2, y2].join(","), { x1, y1, x2, y2 });
+  }
+}
+
 // Door edges leave a gap equal to the opening, keeping DOOR_FRAME_MM of wall at each end.
 function doorWallSegments(map: SceneMap, doors: MergedDoor[], walls: Map<string, Segment>): Segment[] {
   const keys = new Set((map.floorPlan?.doors ?? []).filter((door) => !isSegmentDoor(door))
@@ -58,6 +68,18 @@ function doorWallSegments(map: SceneMap, doors: MergedDoor[], walls: Map<string,
     segments.push({ x1, y1, x2: opening.x1, y2: opening.y1 }, { x1: opening.x2, y1: opening.y2, x2, y2 });
   }
   return segments;
+}
+
+export function elevatorBoundaryWalls(map: SceneMap, doors: MergedDoor[]): Segment[] {
+  const owners = new Map(map.rooms.flatMap((room) => room.cells.map((cell) => [cell, room.id] as const)));
+  const corridors = new Set(map.rooms.filter((room) => room.kind === "corridor").map((room) => room.id));
+  const walls = new Map<string, Segment>();
+  for (const room of map.rooms.filter((item) => item.appearance === "elevator")) {
+    addBoundaryWalls(room, owners, corridors, walls);
+  }
+  const relevantDoorIds = new Set((map.floorPlan?.doors ?? []).filter((door) =>
+    !isSegmentDoor(door) && walls.has(edgePoints(door.cell!, door.edge!).join(","))).map((door) => door.id));
+  return doorWallSegments(map, doors.filter((door) => door.memberIds.some((id) => relevantDoorIds.has(id))), walls);
 }
 
 export function wallSegments(wall: Wall, doors: MergedDoor[]): Segment[] {
@@ -86,12 +108,9 @@ export function wallSegments(wall: Wall, doors: MergedDoor[]): Segment[] {
 export function buildNavigation(map: SceneMap): SceneNavigation {
   validateFloorPlan(map);
   const owners = new Map(map.rooms.flatMap((room) => room.cells.map((cell) => [cell, room.id] as const)));
+  const corridors = new Set(map.rooms.filter((room) => room.kind === "corridor").map((room) => room.id));
   const walls = new Map<string, Segment>();
-  for (const room of map.rooms) for (const cell of room.cells) for (const edge of EDGES) {
-    if (!boundaryEdge(room, cell, edge)) continue;
-    const [x1, y1, x2, y2] = edgePoints(cell, edge);
-    walls.set([x1, y1, x2, y2].join(","), { x1, y1, x2, y2 });
-  }
+  for (const room of map.rooms) addBoundaryWalls(room, owners, corridors, walls);
   const plan = map.floorPlan ?? { doors: [], furniture: [] };
   const furniture = new Set(plan.furniture.flatMap(furnitureCells));
   const doors = mergedDoors(map);

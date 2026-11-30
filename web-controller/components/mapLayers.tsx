@@ -1,9 +1,10 @@
-import { useId, type ReactNode } from "react";
-import { layoutCues, CUE_ROUTE_STROKE_MM, CUE_STROKE_MM, type CueShape } from "@/scene/cueLayout";
+import { useId, useMemo, type ReactNode } from "react";
+import { layoutCue, layoutCues, CUE_ROUTE_STROKE_MM, CUE_STROKE_MM, type CueShape } from "@/scene/cueLayout";
+import { EXPRESSIONS } from "@/fleet/expressions";
 import { mergedDoors } from "@/scene/equipment";
-import { roomAnchor } from "@/scene/floorPlan";
+import { regionBounds, roomAnchor, roomLabelsVisible } from "@/scene/floorPlan";
 import { MAP_COLORS } from "@/scene/mapColors";
-import { wallSegments } from "@/scene/navigation";
+import { elevatorBoundaryWalls, wallSegments } from "@/scene/navigation";
 import {
   ROBOT_SIDE_MM, VIEW_HEIGHT, VIEW_WIDTH, WAYPOINT_RADIUS_MM, axisTicks, cellPath, displayLayout, doorLayout, furnitureLayout, gridLines,
   headingArrow, humanGroupLayout, moveMarkers, svgAngle, svgY, textMm, type Point,
@@ -98,7 +99,7 @@ function Doors({ map, openness }: { map: SceneMap; openness: Map<string, number>
         const l = doorLayout(door.opening);
         const open = Math.max(0, Math.min(1, openness.get(door.id) ?? 0));
         const clipId = `${clipPrefix}-door-${index}`;
-        const glassId = `${clipId}-glass`;
+        const woodId = `${clipId}-wood`;
         return (
           <g key={door.id} data-door-id={door.id} data-door-kind={door.kind ?? "automatic"}
             transform={`translate(${l.x} ${l.y}) rotate(${l.rotate})`}>
@@ -106,17 +107,17 @@ function Doors({ map, openness }: { map: SceneMap; openness: Map<string, number>
               <clipPath id={clipId} clipPathUnits="userSpaceOnUse">
                 <rect x={0} y={-DOOR_PANEL_DEPTH_MM / 2} width={l.length} height={DOOR_PANEL_DEPTH_MM} />
               </clipPath>
-              <linearGradient id={glassId} x1="0" y1="0" x2="0" y2="1">
-                <stop offset="0" stopColor="#518eaa" stopOpacity={0.8} />
-                <stop offset="0.22" stopColor="#ffffff" stopOpacity={0.9} />
-                <stop offset="0.4" stopColor="#b9e8f4" stopOpacity={0.45} />
-                <stop offset="0.8" stopColor="#a4dbea" stopOpacity={0.55} />
-                <stop offset="1" stopColor="#518eaa" stopOpacity={0.8} />
+              <linearGradient id={woodId} x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0" stopColor="#3a1c10" />
+                <stop offset="0.3" stopColor="#754325" />
+                <stop offset="0.55" stopColor="#5a301b" />
+                <stop offset="0.8" stopColor="#693b20" />
+                <stop offset="1" stopColor="#32180e" />
               </linearGradient>
             </defs>
             <line x1={0} y1={0} x2={l.length} y2={0} stroke={MAP_COLORS.wall} strokeWidth={1} strokeDasharray="2 2" />
-            <g data-part="door-leaf" data-material="glass" data-openness={open} clipPath={`url(#${clipId})`}
-              fill={`url(#${glassId})`} fillOpacity={0.75} stroke="none">
+            <g data-part="door-leaf" data-material="wood" data-openness={open} clipPath={`url(#${clipId})`}
+              fill={`url(#${woodId})`} stroke="none">
               <rect data-part="door-panel-start" x={0} y={-DOOR_PANEL_DEPTH_MM / 2} width={l.length / 2} height={DOOR_PANEL_DEPTH_MM}
                 transform={`translate(${-l.length * open / 2} 0)`} />
               <rect data-part="door-panel-end" x={l.length / 2} y={-DOOR_PANEL_DEPTH_MM / 2} width={l.length / 2} height={DOOR_PANEL_DEPTH_MM}
@@ -214,15 +215,18 @@ function Actor({ actor, selected }: { actor: SceneActor; selected?: boolean }) {
         fill={MAP_COLORS.robotBody} stroke={MAP_COLORS.robotOutline} strokeWidth={2} />
       <path d={`M0 0L${arrow.tip.x} ${arrow.tip.y}M${arrow.barbs[0].x} ${arrow.barbs[0].y}L${arrow.tip.x} ${arrow.tip.y}L${arrow.barbs[1].x} ${arrow.barbs[1].y}`}
         fill="none" stroke={MAP_COLORS.robotOutline} strokeWidth={3} strokeLinecap="round" strokeLinejoin="round" />
+      {actor.expression && <text data-part="robot-expression" data-expression={actor.expression} x={0} y={-half - 12}
+        textAnchor="middle" fontSize={30}>{EXPRESSIONS.find((item) => item.id === actor.expression)?.face}</text>}
     </g>
   );
 }
 
-export function MapLabel({ text, x, y, scale, color, template = "label" }: {
-  text: string; x: number; y: number; scale: number; color: string; template?: DisplayTemplate;
+export function MapLabel({ text, x, y, scale, color, template = "label", width, height }: {
+  text: string; x: number; y: number; scale: number; color: string; template?: DisplayTemplate; width?: number; height?: number;
 }) {
-  const font = textMm(14, scale);
-  const box = displayLayout(text, font, { x, y });
+  const size = width !== undefined && height !== undefined ? { width, height } : undefined;
+  const box = displayLayout(text, textMm(14, scale), { x, y }, size);
+  const font = box.font;
   const top = svgY(box.y) - box.height / 2;
   return (
     <g data-display-template={template}>
@@ -239,6 +243,20 @@ export function MapLabel({ text, x, y, scale, color, template = "label" }: {
   );
 }
 
+export function DisplayResizeHandles({ box, scale }: {
+  box: { x: number; y: number; width: number; height: number }; scale: number;
+}) {
+  return <g>
+    {([-1, 1] as const).flatMap((x) => ([-1, 1] as const).map((y) =>
+      <circle key={`${x},${y}`} cx={box.x + x * box.width / 2} cy={svgY(box.y + y * box.height / 2)}
+        r={textMm(7, scale)} fill="#ffffff" stroke="#1d4ed8" strokeWidth={2}
+        style={{ cursor: x === y ? "nesw-resize" : "nwse-resize", pointerEvents: "all" }}
+        data-placement-handle="resize" data-resize-x={x} data-resize-y={y} data-testid={`display-resize-${x}-${y}`}>
+        <title>角をドラッグして表示サイズを変更</title>
+      </circle>))}
+  </g>;
+}
+
 function CueText({ shape }: { shape: CueShape }) {
   const { text, color } = shape;
   return (
@@ -248,7 +266,8 @@ function CueText({ shape }: { shape: CueShape }) {
   );
 }
 
-function Cue({ shape }: { shape: CueShape }) {
+function Cue({ shape, clip = false }: { shape: CueShape; clip?: boolean }) {
+  const clipId = useId();
   if (shape.kind === "notice") {
     return (
       <g data-scenario-cue="notice" pointerEvents="none">
@@ -272,14 +291,17 @@ function Cue({ shape }: { shape: CueShape }) {
   }
   return (
     <g data-scenario-cue={shape.kind} pointerEvents="none">
-      <rect x={shape.x} y={shape.y} width={shape.width} height={shape.height} rx={8} fill={shape.color} fillOpacity={0.2}
-        stroke={shape.color} strokeWidth={CUE_STROKE_MM} strokeDasharray={shape.dashed ? "8 5" : undefined} />
-      {shape.marks.map((mark, i) => mark.shape === "cross"
-        ? <path key={i} d={`M${mark.x - mark.r} ${mark.y}h${2 * mark.r}M${mark.x} ${mark.y - mark.r}v${2 * mark.r}`} stroke={shape.color} strokeWidth={2} />
-        : <circle key={i} cx={mark.x} cy={mark.y} r={mark.r} fill={shape.color} opacity={0.75} />)}
-      {shape.body && <rect x={shape.body.x} y={shape.body.y} width={shape.body.width} height={shape.body.height} rx={14}
-        fill={CAR_BODY} stroke={shape.color} strokeWidth={3} />}
-      <CueText shape={shape} />
+      {clip && <defs><clipPath id={clipId}><rect x={shape.x} y={shape.y} width={shape.width} height={shape.height} /></clipPath></defs>}
+      <g clipPath={clip ? `url(#${clipId})` : undefined}>
+        <rect x={shape.x} y={shape.y} width={shape.width} height={shape.height} rx={8} fill={shape.color} fillOpacity={0.2}
+          stroke={shape.color} strokeWidth={CUE_STROKE_MM} strokeDasharray={shape.dashed ? "8 5" : undefined} />
+        {shape.marks.map((mark, i) => mark.shape === "cross"
+          ? <path key={i} d={`M${mark.x - mark.r} ${mark.y}h${2 * mark.r}M${mark.x} ${mark.y - mark.r}v${2 * mark.r}`} stroke={shape.color} strokeWidth={2} />
+          : <circle key={i} cx={mark.x} cy={mark.y} r={mark.r} fill={shape.color} opacity={0.75} />)}
+        {shape.body && <rect x={shape.body.x} y={shape.body.y} width={shape.body.width} height={shape.body.height} rx={14}
+          fill={CAR_BODY} stroke={shape.color} strokeWidth={3} />}
+        <CueText shape={shape} />
+      </g>
     </g>
   );
 }
@@ -316,19 +338,42 @@ export function MapBody({
   map, scene, time, scale, showGrid = false, showPaths = true, showAxis = false, showRoomLabels = false, showRoomBoundaries = false, selection,
   gridMm = 20, plan, drawRobots = true, roomActivities = [], noticeInset = 0, overlay,
 }: MapBodyProps) {
+  const elevatorPrefix = useId();
   const openness = new Map(scene.doors.map((door) => [door.id, door.openness]));
   const floorPlan = map.floorPlan;
-  const doors = mergedDoors(map);
+  const doors = useMemo(() => mergedDoors(map), [map]);
+  const elevatorWalls = useMemo(() => elevatorBoundaryWalls(map, doors), [map, doors]);
   const cues = layoutCues(map.presentation, time, scale, noticeInset);
   const selectedRoom = selection?.roomId ? map.rooms.find((r) => r.id === selection.roomId) : undefined;
   return (
     <>
       <rect width={VIEW_WIDTH} height={VIEW_HEIGHT} fill={MAP_COLORS.roomKind.corridor} />
       <Floor map={map} />
+      {map.rooms.filter((room) => room.appearance === "elevator" && room.cells.length > 0).map((room, index) => {
+        const bounds = regionBounds(room.cells);
+        const clipId = `${elevatorPrefix}-elevator-${index}`;
+        const gradientId = `${clipId}-floor`;
+        const top = svgY(bounds.y + bounds.height);
+        const inset = Math.min(6, bounds.width / 8, bounds.height / 8);
+        return <g key={room.id} pointerEvents="none">
+          <defs>
+            <clipPath id={clipId}><path d={cellPath(room.cells)} /></clipPath>
+            <linearGradient id={gradientId} x1="0" y1="0" x2="1" y2="1">
+              <stop offset="0" stopColor="#edf3f5" /><stop offset="0.5" stopColor="#cbd8de" /><stop offset="1" stopColor="#e1eaed" />
+            </linearGradient>
+          </defs>
+          <g clipPath={`url(#${clipId})`} data-part="elevator-floor">
+            <path d={cellPath(room.cells)} fill={`url(#${gradientId})`} />
+            <rect x={bounds.x + inset} y={top + inset} width={bounds.width - 2 * inset} height={bounds.height - 2 * inset}
+              fill="none" stroke="#7d929d" strokeWidth={Math.min(3, inset / 2)} />
+          </g>
+        </g>;
+      })}
       {selectedRoom && selectedRoom.cells.length > 0 && (
         <path d={cellPath(selectedRoom.cells)} fill="none" stroke="#ffd166" strokeWidth={5} data-part="selected-room" />
       )}
       {scene.events.map((event) => {
+        if (event.area) return null;
         const room = map.rooms.find((r) => r.id === event.roomId);
         return room ? <path key={event.actionId} d={cellPath(room.cells)} fill={event.color} opacity={0.3} /> : null;
       })}
@@ -339,6 +384,11 @@ export function MapBody({
         ))}
       </g>
       <Furniture map={map} />
+      <g data-part="elevator-walls" stroke={MAP_COLORS.wall} strokeWidth={WALL_MM} strokeLinecap="square">
+        {elevatorWalls.map((segment, index) => (
+          <line key={index} x1={segment.x1} y1={svgY(segment.y1)} x2={segment.x2} y2={svgY(segment.y2)} />
+        ))}
+      </g>
       <g data-part="floor-walls" stroke={MAP_COLORS.wall} strokeWidth={WALL_MM} strokeLinecap="square">
         {(floorPlan?.walls ?? []).flatMap((wall) => wallSegments(wall, doors).map((segment, index) => (
           <line key={`${wall.id}-${index}`} x1={segment.x1} y1={svgY(segment.y1)} x2={segment.x2} y2={svgY(segment.y2)} />
@@ -358,9 +408,10 @@ export function MapBody({
       {scene.actors.filter((actor) => drawRobots || actor.kind !== "robot").map((actor) => (
         <Actor key={actor.id} actor={actor} selected={selection?.trackId === actor.id} />
       ))}
-      {(showRoomLabels || floorPlan?.showRoomLabels) && map.rooms.filter((room) => room.cells.length).map((room) => {
-        const at = roomAnchor(room);
-        return <text key={room.id} x={at.x} y={svgY(at.y)} textAnchor="middle" fontSize={textMm(12, scale)} fill={MAP_COLORS.wall}>{room.name}</text>;
+      {(showRoomLabels || roomLabelsVisible(map)) && map.rooms.filter((room) => room.cells.length).map((room) => {
+        const at = room.label ?? roomAnchor(room);
+        return <text key={room.id} data-room-label-id={room.id} x={at.x} y={svgY(at.y)} textAnchor="middle"
+          fontSize={room.label?.fontSize ?? 12} fill={MAP_COLORS.wall}>{room.name}</text>;
       })}
       {roomActivities.map((activity) => {
         const room = map.rooms.find((r) => r.id === activity.roomId);
@@ -369,12 +420,19 @@ export function MapBody({
       })}
       {scene.displays.map((display) => (
         <MapLabel key={display.actionId} text={display.text} x={display.x} y={display.y} scale={scale} color={display.color}
-          template={display.displayTemplate} />
+          template={display.displayTemplate} width={display.displayWidth} height={display.displayHeight} />
       ))}
-      {scene.events.filter((event) => event.text).map((event) => {
+      {scene.events.filter((event) => !event.area && event.text).map((event) => {
         const room = map.rooms.find((r) => r.id === event.roomId);
         const at = room?.cells.length ? roomAnchor(room) : null;
         return at ? <MapLabel key={event.actionId} text={event.text} x={at.x} y={at.y} scale={scale} color={event.color} /> : null;
+      })}
+      {scene.events.filter((event) => event.area).map((event) => {
+        const area = event.area!;
+        return <Cue key={`event-${event.actionId}`} clip shape={layoutCue({
+          kind: area.kind, label: area.kind === "fire" ? "火災" : "ゴミ", color: event.color,
+          start: 0, end: 1, x: area.x, y: area.y, width: area.width, height: area.height,
+        }, 0, scale)} />;
       })}
       {cues.map((shape, i) => <Cue key={i} shape={shape} />)}
       {showAxis && <AxisOverlay scale={scale} />}

@@ -166,20 +166,31 @@ export interface DisplayLayout {
   y: number;
   width: number;
   height: number;
+  font: number;
   lineHeight: number;
 }
 
-export function displayLayout(text: string, fontMm: number, center: Point): DisplayLayout {
+export interface DisplaySize { width: number; height: number }
+export type DisplayCorner = { x: -1 | 1; y: -1 | 1 };
+
+export function displayLayout(text: string, fontMm: number, center: Point, size?: DisplaySize): DisplayLayout {
   const lines = wrapDisplayText(text);
   const chars = Math.max(1, ...lines.map((line) => Array.from(line).length));
-  const width = Math.min(VIEW_WIDTH, Math.max(fontMm * 5, (chars + 1) * fontMm));
-  const lineHeight = fontMm * 1.3;
-  const height = Math.min(VIEW_HEIGHT, lines.length * lineHeight + fontMm);
+  const width = size?.width ?? Math.min(VIEW_WIDTH, Math.max(fontMm * 5, (chars + 1) * fontMm));
+  const height = size?.height ?? Math.min(VIEW_HEIGHT, lines.length * fontMm * 1.3 + fontMm);
+  const font = size ? Math.min(width / Math.max(5, chars + 1), height / (lines.length * 1.3 + 1)) : fontMm;
+  const lineHeight = font * 1.3;
   return {
-    lines, width, height, lineHeight,
+    lines, width, height, font, lineHeight,
     x: clamp(center.x, width / 2, VIEW_WIDTH - width / 2),
     y: clamp(center.y, height / 2, VIEW_HEIGHT - height / 2),
   };
+}
+
+export function resizeDisplayBox(anchor: Point, corner: DisplayCorner, point: Point): Point & DisplaySize {
+  const x = corner.x > 0 ? clamp(point.x, anchor.x + 1, VIEW_WIDTH) : clamp(point.x, 0, anchor.x - 1);
+  const y = corner.y > 0 ? clamp(point.y, anchor.y + 1, VIEW_HEIGHT) : clamp(point.y, 0, anchor.y - 1);
+  return { x: (anchor.x + x) / 2, y: (anchor.y + y) / 2, width: Math.abs(x - anchor.x), height: Math.abs(y - anchor.y) };
 }
 
 export function mapSummary(
@@ -281,7 +292,9 @@ export function hitStageItem(
   const font = textMm(14, scale);
   for (let i = scene.displays.length - 1; i >= 0; i--) {
     const d = scene.displays[i];
-    const box = displayLayout(d.text, font, { x: d.x, y: d.y });
+    const size = d.displayWidth !== undefined && d.displayHeight !== undefined
+      ? { width: d.displayWidth, height: d.displayHeight } : undefined;
+    const box = displayLayout(d.text, font, { x: d.x, y: d.y }, size);
     if (Math.abs(point.x - box.x) <= box.width / 2 && Math.abs(point.y - box.y) <= box.height / 2) {
       const trackId = actionOwner.get(d.actionId) ?? d.actorId ?? "";
       if (trackId) return { kind: "display", trackId, actionId: d.actionId };

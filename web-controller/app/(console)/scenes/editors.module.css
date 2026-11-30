@@ -38,6 +38,10 @@
 
 .formGrid { display: grid; grid-template-columns: minmax(280px, 360px) minmax(0, 1fr); gap: 12px; align-items: start; }
 .fields { display: grid; gap: 10px; min-width: 0; }
+.eventFields .field input, .eventFields .field select { background: #fff; border-color: #94a3b8; }
+:global([data-theme="dark"]) .eventFields .field input, :global([data-theme="dark"]) .eventFields .field select {
+  background: #26364d; border-color: #8295ad;
+}
 .motion { display: flex; flex-wrap: wrap; gap: 6px; }
 .pickRow { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: var(--text-body); }
 .step { display: grid; gap: 10px; justify-items: start; max-width: 520px; }
@@ -58,6 +62,10 @@
 .seqMeta { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 10px; align-items: end; }
 .seqInitial { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; font-size: var(--text-body); }
 .seqWorkspace { display: grid; grid-template-columns: minmax(240px, 300px) minmax(0, 1fr); gap: 12px; align-items: start; min-width: 0; }
+.seqWorkspaceRobot { grid-template-columns: minmax(200px, 260px) minmax(230px, 300px) minmax(0, 1fr); }
+.expressionGrid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 4px; padding: 6px; border: 1px solid var(--line); }
+.expressionChoice { display: grid; justify-items: center; gap: 2px; text-align: center; font-size: var(--text-meta); }
+.expressionChoice span { font-size: 30px; }
 .seqList { display: grid; gap: 8px; min-width: 0; }
 .seqRows { display: grid; gap: 6px; margin: 0; padding: 0; list-style: none; }
 .seqRow {
@@ -75,5 +83,5 @@
 @media (max-width: 1023px) {
   .dialog { overflow-y: auto; grid-template-rows: auto auto auto; grid-auto-rows: min-content; align-content: start; }
   .body { min-height: auto; overflow: visible; }
-  .formGrid, .seqWorkspace { grid-template-columns: minmax(0, 1fr); }
+  .formGrid, .seqWorkspace, .seqWorkspaceRobot { grid-template-columns: minmax(0, 1fr); }
 }

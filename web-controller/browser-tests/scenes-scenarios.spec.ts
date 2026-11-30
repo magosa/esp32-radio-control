@@ -84,6 +84,267 @@ function fixtureEditingProject() {
   return project;
 }
 
+test("event area is added atomically, edited, replayed and restored", async ({ page }) => {
+  const project = validateProject({ schema: "fleet-scene/v1", name: "イベント", maps: [timelineMap()] });
+  const saved = await mockHistory(page, project);
+  await openScenes(page, 1600);
+  const dialog = page.getByRole("dialog", { name: "イベント表示の設定" });
+  await page.getByRole("button", { name: "＋ イベント表示", exact: true }).click();
+  await dialog.getByRole("button", { name: "キャンセル" }).click();
+  expect(saved().project.maps[0].tracks.filter((track) => track.kind === "event")).toHaveLength(0);
+  await page.getByRole("button", { name: "＋ イベント表示", exact: true }).click();
+  const eventMap = await dialog.locator('svg[role="img"]').boundingBox();
+  expect(eventMap?.height).toBeGreaterThan(150);
+  const start = await mapPoint(dialog, { x: 100, y: 100 });
+  const end = await mapPoint(dialog, { x: 300, y: 250 });
+  await page.mouse.move(start.x, start.y);
+  await page.mouse.down();
+  await page.mouse.move(end.x, end.y, { steps: 4 });
+  await page.mouse.up();
+  expect(Number(await dialog.getByLabel("幅（mm）").inputValue())).toBeGreaterThan(190);
+  expect(Number(await dialog.getByLabel("高さ（mm）").inputValue())).toBeGreaterThan(140);
+  await dialog.getByLabel("種類").selectOption("dirt");
+  await dialog.getByLabel("左下 X（mm）").fill("100");
+  await dialog.getByLabel("左下 Y（mm）").fill("100");
+  await dialog.getByLabel("幅（mm）").fill("200");
+  await dialog.getByLabel("高さ（mm）").fill("150");
+  await dialog.getByLabel("表示開始（秒）").fill("2");
+  await dialog.getByLabel("表示時間（秒）").fill("4");
+  await dialog.getByRole("button", { name: "適用" }).click();
+  await expect(dialog).toBeHidden();
+  await waitSaved(page);
+  const event = saved().project.maps[0].tracks.find((track) => track.kind === "event")!;
+  expect(event.actions[0]).toMatchObject({ eventKind: "dirt", x: 100, y: 100, eventWidth: 200, eventHeight: 150, position: 2, runSeconds: 4 });
+  const slider = page.getByRole("slider", { name: "再生位置" });
+  const stage = page.getByRole("region", { name: "マップ", exact: true });
+  await slider.fill("2");
+  await expect(stage.locator('[data-scenario-cue="dirt"]')).toHaveCount(1);
+  await slider.fill("6");
+  await expect(stage.locator('[data-scenario-cue="dirt"]')).toHaveCount(0);
+  await page.locator(`[role="button"][data-action-id="${event.actions[0].id}"]`).dblclick();
+  await dialog.getByLabel("種類").selectOption("fire");
+  await dialog.getByRole("button", { name: "適用" }).click();
+  await waitSaved(page);
+  expect(saved().project.maps[0].tracks.find((track) => track.id === event.id)?.actions[0].eventKind).toBe("fire");
+  await page.getByRole("button", { name: "元に戻す", exact: true }).click();
+  await waitSaved(page);
+  expect(saved().project.maps[0].tracks.find((track) => track.id === event.id)?.actions[0].eventKind).toBe("dirt");
+  await page.getByRole("button", { name: "やり直し", exact: true }).click();
+  await waitSaved(page);
+  expect(saved().project.maps[0].tracks.find((track) => track.id === event.id)?.actions[0].eventKind).toBe("fire");
+  await page.getByRole("button", { name: "元に戻す", exact: true }).click();
+  await waitSaved(page);
+  await page.reload();
+  await expect(page.getByRole("tab").first()).toBeVisible();
+  await page.getByRole("slider", { name: "再生位置" }).fill("2");
+  await expect(page.getByRole("region", { name: "マップ", exact: true }).locator('[data-scenario-cue="dirt"]')).toHaveCount(1);
+});
+
+test("robot expression is independently configured and previewed through save and undo", async ({ page }) => {
+  const project = validateProject({ schema: "fleet-scene/v1", name: "表情", maps: [timelineMap()] });
+  const saved = await mockHistory(page, project);
+  await openScenes(page, 1600);
+  await page.locator('[role="button"][data-action-id="m1"]').dblclick();
+  const dialog = page.getByRole("dialog", { name: "シーケンスを一括設定", exact: true });
+  const expression = await dialog.getByRole("region", { name: "表情の設定" }).boundingBox();
+  const map = await dialog.locator('svg[role="img"]').boundingBox();
+  expect(expression!.x + expression!.width).toBeLessThanOrEqual(map!.x);
+  await dialog.getByRole("button", { name: "＋ 表情" }).click();
+  await dialog.getByLabel("表情の開始（秒）").fill("2");
+  await dialog.getByLabel("表情の表示時間（秒）").fill("3");
+  await dialog.getByRole("radio", { name: "嬉しい" }).check();
+  await dialog.getByRole("button", { name: "適用" }).click();
+  await expect(dialog).toBeHidden();
+  await waitSaved(page);
+  expect(saved().project.maps[0].tracks.find((track) => track.id === "rb")?.expressions).toMatchObject([
+    { expression: "happy", position: 2, runSeconds: 3 },
+  ]);
+  const stage = page.getByRole("region", { name: "マップ", exact: true });
+  await page.getByRole("slider", { name: "再生位置" }).fill("2");
+  await expect(stage.locator('[data-part="robot-expression"]')).toHaveAttribute("data-expression", "happy");
+  await page.getByRole("slider", { name: "再生位置" }).fill("5");
+  await expect(stage.locator('[data-part="robot-expression"]')).toHaveCount(0);
+  await page.reload();
+  await expect(page.getByRole("tab").first()).toBeVisible();
+  await page.getByRole("slider", { name: "再生位置" }).fill("2");
+  await expect(page.getByRole("region", { name: "マップ", exact: true }).locator('[data-part="robot-expression"]')).toHaveAttribute("data-expression", "happy");
+  await page.locator('[role="button"][data-action-id="m1"]').dblclick();
+  await dialog.getByRole("button", { name: "表情を削除" }).click();
+  await dialog.getByRole("button", { name: "適用" }).click();
+  await waitSaved(page);
+  await page.getByRole("button", { name: "元に戻す", exact: true }).click();
+  await waitSaved(page);
+  expect(saved().project.maps[0].tracks.find((track) => track.id === "rb")?.expressions).toHaveLength(1);
+});
+
+test("room and corridor labels can be moved and resized with undo, cancellation and reload", async ({ page }) => {
+  const project = fixtureEditingProject();
+  project.maps[0].floorPlan!.showRoomLabels = true;
+  const saved = await mockHistory(page, project);
+  await openScenes(page, 1600);
+  await page.getByRole("button", { name: "マップを編集", exact: true }).click();
+  const editor = page.getByRole("dialog", { name: "マップを編集", exact: true });
+  await editor.getByRole("button", { name: "部屋編集", exact: true }).click();
+  await editor.getByRole("button", { name: "部屋名・廊下名", exact: true }).click();
+  const label = editor.locator('[data-room-label-id="floor"]');
+  const initialX = Number(await label.getAttribute("x"));
+  const initialY = Number(await label.getAttribute("y"));
+  const initialFont = Number(await label.getAttribute("font-size"));
+  const box = (await label.boundingBox())!;
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(box.x + box.width / 2 + 70, box.y + box.height / 2 - 30, { steps: 4 });
+  await page.mouse.up();
+  const movedX = Number(await label.getAttribute("x"));
+  const movedY = Number(await label.getAttribute("y"));
+  expect(movedX).toBeGreaterThan(initialX);
+  expect(movedY).toBeLessThan(initialY);
+  await editor.getByRole("button", { name: "元に戻す", exact: true }).click();
+  expect(Number(await label.getAttribute("x"))).toBe(initialX);
+  await editor.getByRole("button", { name: "やり直し", exact: true }).click();
+  expect(Number(await label.getAttribute("x"))).toBe(movedX);
+  const corner = (await editor.getByTestId("display-resize-1-1").boundingBox())!;
+  await page.mouse.move(corner.x + corner.width / 2, corner.y + corner.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(corner.x + corner.width / 2 + 30, corner.y + corner.height / 2 - 30, { steps: 4 });
+  await page.mouse.up();
+  const larger = Number(await label.getAttribute("font-size"));
+  expect(larger).toBeGreaterThan(initialFont);
+  const moved = (await label.boundingBox())!;
+  const beforeCancel = await label.getAttribute("x");
+  await page.mouse.move(moved.x + moved.width / 2, moved.y + moved.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(moved.x + moved.width / 2 + 20, moved.y + moved.height / 2);
+  await page.keyboard.press("Escape");
+  await page.mouse.up();
+  expect(Number(await label.getAttribute("font-size"))).toBe(larger);
+  expect(await label.getAttribute("x")).toBe(beforeCancel);
+  await expect(editor).toBeVisible();
+  await editor.getByRole("button", { name: "マップに適用", exact: true }).click();
+  await waitSaved(page);
+  const stored = saved().project.maps[0].rooms[0].label!;
+  expect(stored.fontSize).toBeCloseTo(larger);
+  expect(copyMapLayout(saved().project.maps[0], "コピー").rooms[0].label).toEqual(stored);
+  await page.reload();
+  const stageLabel = page.getByRole("region", { name: "マップ", exact: true }).locator('[data-room-label-id="floor"]');
+  await expect(stageLabel).toHaveAttribute("font-size", String(stored.fontSize));
+  await expect(stageLabel).toHaveAttribute("x", String(stored.x));
+  await page.getByRole("button", { name: "マップを編集", exact: true }).click();
+  await expect(editor.locator('[data-room-label-id="floor"]')).toHaveAttribute("font-size", String(stored.fontSize));
+  expect(Number(await editor.locator('[data-room-label-id="floor"]').getAttribute("x"))).toBe(stored.x);
+});
+
+test("room label sizes match between the editor and stage at different viewport sizes", async ({ page }) => {
+  const project = createProject("名前の大きさ");
+  project.maps[0].rooms = [
+    { id: "default", name: "会議室", kind: "room", material: "concrete", color: "#739a81", cells: cellsOf(3, 3, 12, 12) },
+    { id: "custom", name: "廊下", kind: "corridor", material: "concrete", color: "#739a81", cells: cellsOf(20, 3, 30, 12),
+      label: { x: 500, y: 170, fontSize: 35 } },
+  ];
+  project.maps[0].floorPlan = { doors: [], furniture: [], walls: [], showRoomLabels: true };
+  await mockHistory(page, project);
+  await openScenes(page, 1600);
+  const stage = page.getByRole("region", { name: "マップ", exact: true });
+  const editor = page.getByRole("dialog", { name: "マップを編集", exact: true });
+  for (const width of [1600, 1000]) {
+    await page.setViewportSize({ width, height: 900 });
+    const sizes = new Map<string, string>();
+    for (const id of ["default", "custom"]) {
+      const fontSize = await stage.locator(`[data-room-label-id="${id}"]`).getAttribute("font-size");
+      expect(fontSize).not.toBeNull();
+      sizes.set(id, fontSize!);
+    }
+    await page.getByRole("button", { name: "マップを編集", exact: true }).click();
+    for (const id of ["default", "custom"]) {
+      await expect(editor.locator(`[data-room-label-id="${id}"]`)).toHaveAttribute("font-size", sizes.get(id)!);
+    }
+    await editor.getByRole("button", { name: "キャンセル", exact: true }).click();
+  }
+});
+
+test("room and corridor labels can be dragged directly in the initial zoning mode", async ({ page }) => {
+  const project = createProject("名称編集");
+  project.maps[0].rooms = [
+    { id: "room", name: "会議室", kind: "room", material: "concrete", color: "#739a81", cells: cellsOf(3, 3, 12, 12) },
+    { id: "corridor", name: "廊下", kind: "corridor", material: "concrete", color: "#739a81", cells: cellsOf(20, 3, 30, 12) },
+  ];
+  project.maps[0].floorPlan = { doors: [], furniture: [], walls: [], showRoomLabels: false };
+  const saved = await mockHistory(page, project);
+  await openScenes(page, 1600);
+  await page.getByRole("button", { name: "マップを編集", exact: true }).click();
+  const editor = page.getByRole("dialog", { name: "マップを編集", exact: true });
+  await expect(editor.getByRole("button", { name: "ゾーニング", exact: true })).toHaveAttribute("aria-pressed", "true");
+  await expect(editor.getByRole("button", { name: "部屋名・廊下名", exact: true })).toBeVisible();
+  for (const id of ["room", "corridor"]) {
+    const label = editor.locator(`[data-room-label-id="${id}"]`);
+    const before = Number(await label.getAttribute("x"));
+    const box = (await label.boundingBox())!;
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(box.x + box.width / 2 + 35, box.y + box.height / 2 - 20, { steps: 4 });
+    await page.mouse.up();
+    expect(Number(await label.getAttribute("x"))).toBeGreaterThan(before);
+    const font = Number(await label.getAttribute("font-size"));
+    const corner = (await editor.getByTestId("display-resize-1-1").boundingBox())!;
+    await page.mouse.move(corner.x + corner.width / 2, corner.y + corner.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(corner.x + corner.width / 2 + 20, corner.y + corner.height / 2 - 20, { steps: 4 });
+    await page.mouse.up();
+    expect(Number(await label.getAttribute("font-size"))).toBeGreaterThan(font);
+  }
+  await editor.getByRole("button", { name: "マップに適用", exact: true }).click();
+  await waitSaved(page);
+  expect(saved().project.maps[0].rooms.every((room) => !!room.label)).toBe(true);
+  expect(saved().project.maps[0].floorPlan?.showRoomLabels).toBe(false);
+  await page.reload();
+  await page.getByRole("button", { name: "マップを編集", exact: true }).click();
+  for (const room of saved().project.maps[0].rooms) {
+    await expect(editor.locator(`[data-room-label-id="${room.id}"]`)).toHaveAttribute("x", String(room.label!.x));
+    await expect(editor.locator(`[data-room-label-id="${room.id}"]`)).toHaveAttribute("font-size", String(room.label!.fontSize));
+  }
+});
+
+test("shift constrains robot and human moves and snaps rotations", async ({ page }) => {
+  const project = validateProject({ schema: "fleet-scene/v1", name: "Shift", maps: [timelineMap()] });
+  project.maps[0].tracks[0].actions[2].name = "移動";
+  const saved = await mockHistory(page, project);
+  await openScenes(page, 1600);
+  for (const [id, from, to, expected] of [
+    ["m1", { x: 410, y: 110 }, { x: 460, y: 220 }, { x: 460, y: 110 }],
+    ["h1", { x: 210, y: 310 }, { x: 250, y: 250 }, { x: 110, y: 250 }],
+  ] as const) {
+    await page.locator(`[role="button"][data-action-id="${id}"]`).dblclick();
+    const editor = page.getByRole("dialog", { name: "シーケンスを一括設定", exact: true });
+    await page.keyboard.down("Shift");
+    await dragMarker(page, editor, from, to);
+    await page.keyboard.up("Shift");
+    await editor.getByRole("button", { name: "適用", exact: true }).click();
+    const action = () => saved().project.maps[0].tracks.flatMap((track) => track.actions).find((item) => item.id === id)!;
+    await expect.poll(() => Math.abs(action().x - expected.x)).toBeLessThan(3);
+    expect(Math.abs(action().y - expected.y)).toBeLessThan(3);
+  }
+  await page.locator('[role="button"][data-action-id="m2"]').dblclick();
+  const editor = page.getByRole("dialog", { name: "シーケンスを一括設定", exact: true });
+  await editor.getByRole("button", { name: "↻ 回転", exact: true }).click();
+  const angle = editor.getByLabel("回転後の角度（°）", { exact: true });
+  const pivot = saved().project.maps[0].tracks[0].actions.find((item) => item.id === "m1")!;
+  await page.keyboard.down("Shift");
+  await dragMarker(page, editor, { x: pivot.x + 100, y: pivot.y }, { x: pivot.x + 44, y: pivot.y + 90 });
+  await page.keyboard.up("Shift");
+  await expect(angle).toHaveValue("45");
+  await page.keyboard.down("Shift");
+  await dragMarker(page, editor, { x: pivot.x + 71, y: pivot.y + 71 }, { x: pivot.x - 100, y: pivot.y });
+  await page.keyboard.up("Shift");
+  await expect(angle).toHaveValue("180");
+  await editor.getByRole("button", { name: "適用", exact: true }).click();
+  await expect(page.locator('[role="button"][data-action-id="m2"] small')).toContainText("回転");
+  await expect(page.locator('[role="button"][data-action-id="m2"] strong')).toHaveText("移動B");
+  await page.locator('[role="button"][data-action-id="m3"]').dblclick();
+  await editor.getByRole("button", { name: "↻ 回転", exact: true }).click();
+  await editor.getByRole("button", { name: "適用", exact: true }).click();
+  await expect(page.locator('[role="button"][data-action-id="m3"] strong')).toHaveText("回転");
+});
+
 test("equipment rows select fixtures, save open windows, reopen from row management and replay after reload", async ({ page }) => {
   const project = fixtureEditingProject();
   const options = { roomId: "floor", edge: "auto" as const, cells: 10, maxDistance: 24 };
@@ -442,7 +703,7 @@ for (const entrance of ["bottom", "left"] as const) {
         await expect(leaf).toHaveAttribute("data-openness", String(openness));
         const start = leaf.locator('[data-part="door-panel-start"]');
         const end = leaf.locator('[data-part="door-panel-end"]');
-        await expect(leaf).toHaveAttribute("data-material", "glass");
+        await expect(leaf).toHaveAttribute("data-material", "wood");
         const half = Number(await start.getAttribute("width"));
         await expect(start).toHaveAttribute("transform", `translate(${-half * openness} 0)`);
         await expect(end).toHaveAttribute("transform", `translate(${half * openness} 0)`);
@@ -481,7 +742,7 @@ for (const entrance of ["bottom", "left"] as const) {
         if (openness === 1) expect(pixels.visible).toBe(0);
         else {
           expect(pixels.maxAlpha).toBeGreaterThan(0);
-          expect(pixels.maxAlpha).toBeLessThan(255);
+          expect(pixels.maxAlpha).toBe(255);
         }
       }
       await expect(gateLeaf).toHaveAttribute("stroke", (await automaticLeaf.getAttribute("stroke"))!);
@@ -972,6 +1233,72 @@ test("adding a display previews its content and template on the map before savin
   expect(saved().project.maps[0].tracks[4].actions[0]).toEqual(display);
 });
 
+test("display resizing and positioning persist through editing, playback, reload and undo", async ({ page }) => {
+  const project = validateProject({ schema: "fleet-scene/v1", name: "表示サイズ", maps: [timelineMap()] });
+  const saved = await mockHistory(page, project);
+  await openScenes(page, 1600);
+  await page.getByRole("button", { name: "＋ 画面表示", exact: true }).click();
+  const picker = page.getByRole("dialog", { name: "画面表示 1 の表示位置と内容", exact: true });
+  await picker.getByRole("textbox", { name: "表示する言葉", exact: true }).fill("サイズの確認");
+  const marker = picker.getByTestId("picker-marker");
+  const box = async (container: Locator) => container.evaluate((element) => ({
+    x: Number(element.getAttribute("data-box-x")), y: Number(element.getAttribute("data-box-y")),
+    width: Number(element.getAttribute("data-box-width")), height: Number(element.getAttribute("data-box-height")),
+  }));
+  const initial = await box(marker);
+  const corner = { x: initial.x + initial.width / 2, y: initial.y + initial.height / 2 };
+  await dragMarker(page, picker, corner, { x: corner.x + 120, y: corner.y + 80 });
+  const resized = await box(marker);
+  expect(resized.width).toBeGreaterThan(initial.width + 100);
+  expect(resized.height).toBeGreaterThan(initial.height + 60);
+  await dragMarker(page, picker, resized, { x: 700, y: 380 });
+  const placed = await box(marker);
+  expect(Math.abs(placed.x - 700)).toBeLessThan(3);
+  expect(Math.abs(placed.y - 380)).toBeLessThan(3);
+  const originalRect = await marker.locator('[data-display-template] rect').evaluate((element) =>
+    ["x", "y", "width", "height"].map((key) => Number(element.getAttribute(key))));
+  await picker.getByRole("button", { name: "適用", exact: true }).click();
+  const sequence = page.getByRole("dialog", { name: "シーケンスを一括設定", exact: true });
+  await expect(sequence).toBeVisible();
+  const display = () => saved().project.maps[0].tracks[4].actions[0];
+  await expect.poll(() => display()?.displayWidth).toBeGreaterThan(initial.width + 100);
+  expect(display().displayHeight).toBeGreaterThan(initial.height + 60);
+  await sequence.getByRole("button", { name: "キャンセル", exact: true }).click();
+  const stageRect = page.getByRole("region", { name: "マップ", exact: true }).locator('[data-display-template]')
+    .filter({ hasText: "サイズの確認" }).locator("rect");
+  await expect(stageRect).toHaveCount(1);
+  const rendered = await stageRect.evaluate((element) => ["x", "y", "width", "height"].map((key) => Number(element.getAttribute(key))));
+  rendered.forEach((value, i) => expect(Math.abs(value - originalRect[i])).toBeLessThan(0.01));
+  await page.reload();
+  await expect(stageRect).toHaveCount(1);
+  await expect.poll(() => page.evaluate(() => performance.now())).toBeGreaterThan(500);
+  await page.locator(`[role="button"][data-action-id="${display().id}"]`).dblclick();
+  const editor = page.getByRole("dialog", { name: "動作を編集", exact: true });
+  await expect(editor).toBeVisible();
+  const editorBox = editor.locator("[data-display-box]");
+  const before = await box(editorBox);
+  const upperRight = { x: before.x + before.width / 2, y: before.y + before.height / 2 };
+  const start = await mapPoint(editor, upperRight);
+  const end = await mapPoint(editor, { x: upperRight.x + 80, y: upperRight.y + 40 });
+  await page.mouse.move(start.x, start.y);
+  await page.mouse.down();
+  await page.mouse.move(end.x, end.y, { steps: 5 });
+  await page.keyboard.press("Escape");
+  await page.mouse.up();
+  expect(await box(editorBox)).toEqual(before);
+  await dragMarker(page, editor, upperRight, { x: upperRight.x + 80, y: upperRight.y + 40 });
+  await editor.getByRole("button", { name: "適用", exact: true }).click();
+  await waitSaved(page);
+  const editedWidth = display().displayWidth!;
+  expect(editedWidth).toBeGreaterThan(before.width + 60);
+  await page.getByRole("button", { name: "元に戻す", exact: true }).click();
+  await waitSaved(page);
+  expect(display().displayWidth).toBeCloseTo(before.width);
+  await page.getByRole("button", { name: "やり直し", exact: true }).click();
+  await waitSaved(page);
+  expect(display().displayWidth).toBeCloseTo(editedWidth);
+});
+
 test("initial placement supports touch drag, rejects invalid spots and discards cancelled changes", async ({ page }) => {
   const project = validateProject({ schema: "fleet-scene/v1", name: "再配置", maps: [timelineMap()] });
   const saved = await mockHistory(page, project);
@@ -1069,6 +1396,27 @@ test("every person in an edge-positioned group is visible and right-clicking its
   const editor = page.getByRole("dialog", { name: "シーケンスを一括設定", exact: true });
   await expect(editor.getByRole("spinbutton", { name: "人数（人）", exact: true })).toHaveValue("12");
   await expect(editor.locator('[data-part="human-person"]')).toHaveCount(12);
+});
+
+test("rotation accepts -180 degrees and preserves it after saving and reload", async ({ page }) => {
+  const project = validateProject({ schema: "fleet-scene/v1", name: "回転角度", maps: [timelineMap()] });
+  const saved = await mockHistory(page, project);
+  await openScenes(page, 1600);
+  await page.locator('[role="button"][data-action-id="m2"]').dblclick();
+  const editor = page.getByRole("dialog", { name: "シーケンスを一括設定", exact: true });
+  await editor.getByRole("button", { name: "↻ 回転", exact: true }).click();
+  const angle = editor.getByLabel("回転後の角度（°）", { exact: true });
+  await angle.fill("-180");
+  await expect(editor.getByRole("button", { name: "適用", exact: true })).toBeEnabled();
+  await editor.getByRole("button", { name: "適用", exact: true }).click();
+  await expect(editor).toBeHidden();
+  const action = () => saved().project.maps[0].tracks[0].actions.find((item) => item.id === "m2")!;
+  await expect.poll(() => action().yaw).toBe(-180);
+  await page.reload();
+  await expect.poll(() => page.evaluate(() => performance.now())).toBeGreaterThan(500);
+  await page.locator('[role="button"][data-action-id="m2"]').dblclick();
+  await expect(angle).toHaveValue("-180");
+  await editor.getByRole("button", { name: "キャンセル", exact: true }).click();
 });
 
 test("sequence rotation is dragged around its actual start pose, normalizes angles and supports discard", async ({ page }) => {

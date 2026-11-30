@@ -13,6 +13,7 @@ import type {
   Action, ActionType, CoordinateMode, DisplayTemplate, HatchStyle, Pose, RobotRole, RoomState, SceneMap, Track, TrackKind,
 } from "./types";
 import { normalizeYaw, shortestTurn } from "./units";
+import type { ExpressionId } from "../fleet/protocol";
 
 export interface PlanPose extends Point {
   yaw: number;
@@ -54,6 +55,7 @@ export interface SceneActor extends PlanPose {
   roomId: string;
   aggregated: boolean;
   moving: boolean;
+  expression?: ExpressionId;
 }
 
 export interface SceneDisplay {
@@ -64,6 +66,8 @@ export interface SceneDisplay {
   y: number;
   color: string;
   displayTemplate?: DisplayTemplate;
+  displayWidth?: number;
+  displayHeight?: number;
   actorId?: string;
 }
 
@@ -76,6 +80,7 @@ export interface SceneEvent {
   color: string;
   hatchColor?: string;
   hatchStyle?: HatchStyle;
+  area?: { kind: "fire" | "dirt"; x: number; y: number; width: number; height: number };
 }
 
 export interface ActionResult {
@@ -349,6 +354,8 @@ export function samplePlan(plan: ScenePlan, time: number): SceneState {
     id: t.id, kind: t.kind as ActorKind, name: t.name, color: t.color,
     count: t.kind === "human" ? t.count ?? 1 : 1,
     ...(t.kind === "robot" ? { robotRole: t.robotRole ?? "cleaning" } : {}),
+    ...(t.kind === "robot" ? { expression: [...(t.expressions ?? [])].filter((cue) =>
+      cue.position <= time && time < cue.position + cue.runSeconds).sort((a, b) => b.position - a.position)[0]?.expression } : {}),
     robotId: t.kind === "robot" ? t.robotId ?? null : null,
     x: t.initial!.x, y: t.initial!.y, yaw: t.initial!.yaw, roomId: t.initial!.roomId,
     ...(t.initial!.coordinateMode ? { coordinateMode: t.initial!.coordinateMode } : {}),
@@ -361,7 +368,7 @@ export function samplePlan(plan: ScenePlan, time: number): SceneState {
     const room = rooms.get(roomId);
     return actor.roomId === roomId && !!room && roomContainsPoint(room, actor.x, actor.y);
   };
-  const inEvent = (actor: SceneActor) => Array.from(events.values()).some((event) => inside(actor, event.roomId));
+  const inEvent = (actor: SceneActor) => Array.from(events.values()).some((event) => !event.area && inside(actor, event.roomId));
   const aggregate = (actor: SceneActor) => { if (!actor.moving && inEvent(actor)) actor.aggregated = true; };
   const advance = (at: number) => {
     for (const [id, movement] of Array.from(movements)) {
@@ -378,6 +385,7 @@ export function samplePlan(plan: ScenePlan, time: number): SceneState {
     if (event.kind === "complete") {
       if (action.type === "show" && displays.get(action.targetId)?.actionId === action.id) displays.delete(action.targetId);
       if (action.type === "event-start" && events.get(action.targetId)?.actionId === action.id) events.delete(action.targetId);
+      if (action.type === "event-display" && events.get(action.targetId)?.actionId === action.id) events.delete(action.targetId);
     }
     if (event.kind === "start" && action.type === "move") {
       if (!actor) continue;
@@ -392,6 +400,8 @@ export function samplePlan(plan: ScenePlan, time: number): SceneState {
       if (action.type === "show") displays.set(action.targetId, {
         actionId: action.id, targetId: action.targetId, text: action.text, x: action.x, y: action.y, color: track.color,
         ...(action.displayTemplate ? { displayTemplate: action.displayTemplate } : {}),
+        ...(action.displayWidth !== undefined && action.displayHeight !== undefined
+          ? { displayWidth: action.displayWidth, displayHeight: action.displayHeight } : {}),
         ...(isActor(track.kind) ? { actorId: track.id } : {}),
       });
       if (action.type === "hide") displays.delete(action.targetId);
@@ -403,6 +413,13 @@ export function samplePlan(plan: ScenePlan, time: number): SceneState {
           ...(action.hatchStyle ? { hatchStyle: action.hatchStyle } : {}),
         });
         actors.forEach(aggregate);
+      }
+      if (action.type === "event-display" && action.eventKind && action.eventWidth && action.eventHeight) {
+        events.set(action.targetId, {
+          actionId: action.id, targetId: action.targetId, roomId: "", state: "fire", text: "",
+          color: action.eventKind === "fire" ? "#ff675e" : "#bc8b52",
+          area: { kind: action.eventKind, x: action.x, y: action.y, width: action.eventWidth, height: action.eventHeight },
+        });
       }
       if (action.type === "event-end") events.delete(action.targetId);
     }

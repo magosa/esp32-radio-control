@@ -67,7 +67,7 @@ export function editPoints(map: Pick<SceneMap, "tracks">, duration: number): num
   if (maxTime > 0) raw.push(maxTime);
   for (const track of map.tracks) {
     if (track.muted) continue;
-    for (const action of track.actions) {
+    for (const action of [...track.actions, ...(track.expressions ?? [])]) {
       if (Number.isFinite(action.position) && action.position >= 0) {
         raw.push(Math.min(maxTime || Infinity, Math.round(action.position * 1e6) / 1e6));
       }

@@ -67,6 +67,7 @@ export function appendSceneMaps(draft: SceneProject, maps: readonly SceneMap[], 
     for (const zone of plan?.chargingZones ?? []) zone.id = remap(zone.id);
     for (const track of map.tracks) {
       track.id = remap(track.id);
+      for (const expression of track.expressions ?? []) expression.id = remap(expression.id);
       if (track.roomId !== undefined) track.roomId = roomRef(track.roomId);
       if (track.doorId !== undefined) track.doorId = remap(track.doorId);
       if (track.initial) track.initial.roomId = roomRef(track.initial.roomId);

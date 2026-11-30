@@ -5,6 +5,9 @@ import { createProject, newAction, newTrack, projectForSave, validateProject } f
 import { actionPreview, addFacingTurns, compilePlan, samplePlan } from "../../scene/timedPlan";
 import { replaceAction } from "../../scene/trackEdit";
 import { sceneAnalysis } from "../../app/(console)/scenes/sceneAnalysis";
+import { editPoints } from "../../scene/playback";
+import { appendSceneMaps, parseSceneFile } from "../../scene/sceneFile";
+import { exhibitScene } from "../../scene/exhibitView";
 import type { Action, ActionType, Room, SceneMap, Track, TrackKind } from "../../scene/types";
 
 const close = (a: number, b: number, eps = 1e-6) => assert.ok(Math.abs(a - b) < eps, `${a} != ${b}`);
@@ -33,6 +36,84 @@ function fixture(rooms: Room[] = [region("room", ALL)]) {
   };
   return { project, map, makeId, track, action };
 }
+
+test("position and size of an independent display survive save, import and playback", () => {
+  const { project, map, track, action } = fixture();
+  const display = track("display");
+  action(display, "show", { position: 2, runSeconds: 4, x: 450, y: 320, text: "案内",
+    displayWidth: 240, displayHeight: 100 });
+  const parsed = parseSceneFile(JSON.stringify(projectForSave(project)));
+  assert.equal(parsed.ok, true);
+  if (!parsed.ok) return;
+  const loaded = parsed.project.maps[0];
+  const check = (scene: SceneMap) => {
+    const state = samplePlan(compilePlan(scene), 3);
+    assert.deepEqual(state.displays.map((d) => [d.x, d.y, d.displayWidth, d.displayHeight]), [[450, 320, 240, 100]]);
+    assert.deepEqual(exhibitScene(state, scene, []).displays, state.displays);
+  };
+  check(loaded);
+  const copy = createProject("copy");
+  appendSceneMaps(copy, [loaded]);
+  check(copy.maps[1]);
+  display.actions[0].displayHeight = 0;
+  assert.throws(() => validateProject(project), /displayHeight/);
+  delete display.actions[0].displayHeight;
+  assert.throws(() => validateProject(project), /displayHeight/);
+  delete display.actions[0].displayWidth;
+  assert.doesNotThrow(() => validateProject(project));
+});
+
+test("event areas overlap objects, persist, and sample exactly over their own interval", () => {
+  const { project, map, track, action } = fixture();
+  const robot = track("robot");
+  const event = track("event");
+  action(event, "event-display", { position: 2, runSeconds: 4, x: 50, y: 50, eventKind: "dirt", eventWidth: 120, eventHeight: 110 });
+  const second = track("event");
+  action(second, "event-display", { position: 2, runSeconds: 2, x: 50, y: 50, eventKind: "fire", eventWidth: 120, eventHeight: 110 });
+  validateProject(projectForSave(project));
+  const plan = compilePlan(map);
+  assert.equal(samplePlan(plan, 1.99).events.length, 0);
+  assert.deepEqual(samplePlan(plan, 2).events[0].area, { kind: "dirt", x: 50, y: 50, width: 120, height: 110 });
+  assert.equal(samplePlan(plan, 2).events.length, 2);
+  assert.equal(samplePlan(plan, 4).events.length, 1);
+  assert.equal(samplePlan(plan, 4).actors.find((item) => item.id === robot.id)?.aggregated, false);
+  assert.equal(samplePlan(plan, 6).events.length, 0);
+  event.muted = true;
+  assert.deepEqual(samplePlan(compilePlan(map), 3).events.map((item) => item.area?.kind), ["fire"]);
+  event.muted = false;
+  event.actions[0].eventWidth = 0;
+  assert.throws(() => validateProject(project), /positive dimensions/);
+});
+
+test("expressions are independent of motion, bounded, and copied with new IDs", () => {
+  const { project, map, track, action } = fixture();
+  const robot = track("robot");
+  action(robot, "move", { position: 0, runSeconds: 4, x: 230, y: 90 });
+  robot.expressions = [
+    { id: "expression-1", expression: "happy", position: 1, runSeconds: 8 },
+    { id: "expression-2", expression: "angry", position: 3, runSeconds: 2 },
+  ];
+  validateProject(projectForSave(project));
+  const plan = compilePlan(map);
+  assert.equal(plan.duration, 4);
+  assert.equal(sceneAnalysis(map).duration, 9);
+  assert.deepEqual(editPoints(map, 9), [0, 1, 3, 4, 5, 9]);
+  assert.equal(samplePlan(plan, 0).actors[0].expression, undefined);
+  assert.equal(samplePlan(plan, 2).actors[0].expression, "happy");
+  assert.equal(samplePlan(plan, 3).actors[0].expression, "angry");
+  assert.equal(samplePlan(plan, 5).actors[0].expression, "happy");
+  assert.equal(samplePlan(plan, 9).actors[0].expression, undefined);
+  assert.equal(samplePlan(plan, 2).actors[0].moving, true);
+  const copied = structuredClone(project);
+  let next = 0;
+  appendSceneMaps(copied, [map], () => `copied-${++next}`);
+  assert.notEqual(copied.maps[1].tracks[0].expressions![0].id, "expression-1");
+  validateProject(copied);
+  robot.expressions[0].runSeconds = 0;
+  assert.throws(() => validateProject(project), /expression.runSeconds/);
+  robot.muted = true;
+  assert.deepEqual(samplePlan(compilePlan(map), 2).actors, []);
+});
 
 test("fixed timeline uses exact bar start/end and keeps mm segments as the planned trajectory", () => {
   const { project, map, track, action } = fixture(), t = track("robot");
@@ -294,6 +375,20 @@ test("rotation is motion for room aggregation until the turn has finished", () =
   assert.equal(samplePlan(plan, 4).actors[0].moving, false);
 });
 
+test("a -180 degree rotation preserves its saved value and follows the same shortest turn as 180", () => {
+  const { project, map, track, action } = fixture();
+  const robot = track("robot", { x: 200, y: 200, yaw: 0 });
+  const turn = action(robot, "move", { position: 0, runSeconds: 2, motion: "rotate", yaw: -180 });
+  const saved = validateProject(JSON.parse(JSON.stringify(projectForSave(project))));
+  assert.equal(saved.maps[0].tracks[0].actions[0].yaw, -180);
+  const negative = compilePlan(saved.maps[0]);
+  close(samplePlan(negative, 1).actors[0].yaw, -90);
+  close(samplePlan(negative, 2).actors[0].yaw, 180);
+  turn.yaw = 180;
+  const positive = compilePlan(map);
+  assert.equal(samplePlan(positive, 1).actors[0].yaw, samplePlan(negative, 1).actors[0].yaw);
+});
+
 test("179 to -179 explicit rotation takes the shortest 2 degree arc over the bar length and keeps the room", () => {
   const { map, track, action } = twoRooms(), t = track("robot", { x: 210, y: 310, yaw: 179 });
   action(t, "move", { position: 0, runSeconds: 2, motion: "rotate", yaw: -179, x: 990, y: 590, roomId: "hall" });
@@ -401,6 +496,18 @@ test("fixed timeline reports narrow corridor conflicts instead of adding invisib
   action(c, "move", { position: 0, runSeconds: 10, x: 890, y: 310, roomId: "right" });
   action(d, "move", { position: 10, runSeconds: 10, x: 210, y: 310, roomId: "left" });
   assert.deepEqual(compilePlan(map).errors, []);
+});
+
+test("a route across adjoining corridors succeeds but opposing robots still conflict", () => {
+  const { map, track, action } = fixture([
+    region("a", rect(5, 10, 15, 10), "corridor"), region("b", rect(20, 10, 15, 10), "corridor"),
+  ]);
+  const a = track("robot", { x: 200, y: 300, roomId: "a" });
+  const move = action(a, "move", { position: 0, runSeconds: 10, x: 600, y: 300, roomId: "b" });
+  assert.equal(samplePlan(compilePlan(map), 10).actionStates[move.id].result.status, "success");
+  const b = track("robot", { x: 600, y: 300, roomId: "b" });
+  action(b, "move", { position: 0, runSeconds: 10, x: 200, y: 300, roomId: "a" });
+  assert.ok(compilePlan(map).errors.some((error) => /廊下/.test(error)));
 });
 
 test("twelve-cell corridors are not exclusive and parked robots in narrow corridors block entry", () => {

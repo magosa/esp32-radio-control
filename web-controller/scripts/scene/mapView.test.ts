@@ -5,7 +5,7 @@ import { compilePlan, samplePlan } from "../../scene/timedPlan";
 import type { Furniture, SceneMap } from "../../scene/types";
 import {
   VIEW_BOX, ZOOMS, applyMatrix, axisTicks, cellPath, clampToArea, clientToMm, displayLayout, doorLayout, furnitureLayout, gridLines,
-  headingArrow, hitStageItem, humanGroupLayout, isTap, mapSummary, mmToSvg, moveMarkers, pxPerMm, svgAngle, svgToMm, svgY, textMm, wrapDisplayText, zoomWidth,
+  headingArrow, hitStageItem, humanGroupLayout, isTap, mapSummary, mmToSvg, moveMarkers, pxPerMm, resizeDisplayBox, svgAngle, svgToMm, svgY, textMm, wrapDisplayText, zoomWidth,
 } from "../../scene/mapView";
 
 const near = (actual: number, expected: number, epsilon = 1e-9) =>
@@ -153,6 +153,24 @@ test("a display box is clamped inside the area", () => {
   assert.equal(middle.y, 300);
 });
 
+test("resized display geometry and fitted font are independent of viewport scale", () => {
+  const size = { width: 240, height: 100 }, center = { x: 500, y: 300 };
+  assert.deepEqual(displayLayout("hello\nworld", 14, center, size), displayLayout("hello\nworld", 70, center, size));
+  const box = displayLayout("hello\nworld", 14, center, size);
+  assert.ok(box.font * 6 <= size.width);
+  assert.ok(box.lineHeight * box.lines.length + box.font <= size.height + 1e-9);
+  assert.deepEqual(resizeDisplayBox({ x: 100, y: 100 }, { x: 1, y: 1 }, { x: 400, y: 250 }),
+    { x: 250, y: 175, width: 300, height: 150 });
+  assert.deepEqual(resizeDisplayBox({ x: 100, y: 100 }, { x: -1, y: -1 }, { x: -50, y: -50 }),
+    { x: 50, y: 50, width: 100, height: 100 });
+  assert.deepEqual(resizeDisplayBox({ x: 100, y: 100 }, { x: 1, y: 1 }, { x: 0, y: 0 }),
+    { x: 100.5, y: 100.5, width: 1, height: 1 });
+  for (const x of [-1, 1] as const) for (const y of [-1, 1] as const) {
+    assert.deepEqual(resizeDisplayBox(center, { x, y }, { x: center.x + x * 80, y: center.y + y * 40 }),
+      { x: center.x + x * 40, y: center.y + y * 20, width: 80, height: 40 });
+  }
+});
+
 test("the summary counts rooms and actors for assistive technology", () => {
   const map: SceneMap = {
     id: "m", name: "本館", editGridMm: 20, doorMode: "story", rooms: [], tracks: [],
@@ -200,6 +218,11 @@ test("axisTicks, moveMarkers and hitStageItem resolve waypoints, displays, actor
   const disp = state.displays[0];
   assert.ok(disp);
   assert.deepEqual(hitStageItem(map, plan, state, { x: disp.x, y: disp.y }, 1, true), { kind: "display", trackId: "tr-robot", actionId: "a-show" });
+  disp.displayWidth = 300;
+  disp.displayHeight = 120;
+  assert.deepEqual(hitStageItem(map, plan, state, { x: 290, y: 60 }, 1, true), { kind: "display", trackId: "tr-robot", actionId: "a-show" });
+  delete disp.displayWidth;
+  delete disp.displayHeight;
   // Actor hit
   assert.deepEqual(hitStageItem(map, plan, state, { x: 100, y: 100 }, 1, true), { kind: "actor", trackId: "tr-robot", actorKind: "robot" });
   assert.deepEqual(hitStageItem(map, plan, state, { x: 250, y: 330 }, 1, true), { kind: "actor", trackId: "tr-human", actorKind: "human" });

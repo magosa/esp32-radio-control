@@ -1,6 +1,6 @@
 "use client";
 
-import { Bot, DoorOpen, Monitor, User } from "lucide-react";
+import { Bot, DoorOpen, Flame, Monitor, User } from "lucide-react";
 import type { SceneSelection } from "@/scene/sceneSelection";
 import { trackKindLabel } from "@/scene/trackEdit";
 import type { SceneMap, TrackKind } from "@/scene/types";
@@ -8,7 +8,7 @@ import type { SceneContextRequest } from "./editorTypes";
 import consoleStyles from "../console.module.css";
 import styles from "./library.module.css";
 
-const ICONS = { robot: Bot, human: User, room: DoorOpen, display: Monitor, door: DoorOpen } as const satisfies Record<TrackKind, unknown>;
+const ICONS = { robot: Bot, human: User, room: DoorOpen, display: Monitor, door: DoorOpen, event: Flame } as const satisfies Record<TrackKind, unknown>;
 
 export interface LibraryPanelProps {
   map: SceneMap;

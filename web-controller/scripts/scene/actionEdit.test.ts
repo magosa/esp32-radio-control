@@ -210,9 +210,10 @@ test("setMotion switches to a rotation that lasts runSeconds, and back", () => {
   assert.deepEqual(setMotion(act("b"), "linear"), act("b"));
 });
 
-test("setMotion keeps yaw in (-180, 180] and rotation at least 0.1 s", () => {
+test("setMotion allows -180 for rotation, normalizes linear yaw and keeps rotation at least 0.1 s", () => {
   assert.equal(setMotion(act("a", { yaw: 190 }), "rotate").yaw, -170);
-  assert.equal(setMotion(act("a", { yaw: -180 }), "rotate").yaw, 180);
+  assert.equal(setMotion(act("a", { yaw: -180 }), "rotate").yaw, -180);
+  assert.equal(setMotion(act("a", { yaw: -180, motion: "rotate" }), "linear").yaw, 180);
   assert.equal(setMotion(act("a", { yaw: 180 }), "rotate").yaw, 180);
   assert.equal(setMotion(act("a", { yaw: -45 }), "rotate").yaw, -45);
   const slow = setMotion(act("a", { runSeconds: 0 }), "rotate");
@@ -452,7 +453,9 @@ test("validateAction enforces start time, name, text, position and angle ranges"
   assert.match(bad("r", { y: -1 }), /Y座標/);
   assert.match(bad("r", { y: 620.5 }), /Y座標/);
   assert.match(bad("r", { yaw: 181 }), /角度/);
+  assert.match(bad("r", { yaw: -180.1, motion: "rotate" }), /角度/);
   assert.match(bad("r", { yaw: -180 }), /角度/);
+  assert.deepEqual(check(map, "r", act("x", { yaw: -180, motion: "rotate" })), { ok: true });
   assert.match(bad("r", { yaw: Number.NaN }), /角度/);
   assert.deepEqual(check(map, "r", act("x", { yaw: 180 })), { ok: true });
   assert.deepEqual(check(map, "d", act("x", { type: "show", x: 0, y: 0 })), { ok: true });

@@ -5,6 +5,7 @@ import { equipmentTargets, mergedDoors } from "./equipment";
 import { defaultId, type IdFactory } from "./ids";
 import { buildNavigation } from "./navigation";
 import { validatePresentation } from "./presentation";
+import { EXPRESSIONS } from "../fleet/expressions";
 import {
   SCENE_SCHEMA,
   type Action,
@@ -20,7 +21,7 @@ import {
 export { defaultId, type IdFactory };
 
 export const COLORS = ["#8d9bff", "#58d8ca", "#ffbd70", "#ec87c7", "#73bafa", "#bd9afa"];
-export const KINDS: Record<TrackKind, string> = { robot: "ロボット", human: "人", room: "部屋", display: "画面表示", door: "ドア・ゲート" };
+export const KINDS: Record<TrackKind, string> = { robot: "ロボット", human: "人", room: "部屋", display: "画面表示", door: "ドア・ゲート", event: "イベント表示" };
 export const DISPLAY_TEMPLATES: readonly DisplayTemplate[] = ["label", "card", "sign"];
 export const HATCH_STYLES: readonly HatchStyle[] = ["diagonal", "cross", "dots"];
 
@@ -30,10 +31,11 @@ const ACTION_TYPES: Record<TrackKind, readonly ActionType[]> = {
   room: ["event-start", "event-end", "unlock", "wait"],
   display: ["show", "hide", "wait"],
   door: ["door-open"],
+  event: ["event-display"],
 };
 const ACTION_NAMES: Record<ActionType, string> = {
   move: "移動", wait: "待機", show: "表示", hide: "非表示",
-  "event-start": "イベント開始", "event-end": "イベント終了", unlock: "解錠", "door-open": "開閉指示",
+  "event-start": "イベント開始", "event-end": "イベント終了", unlock: "解錠", "door-open": "開閉指示", "event-display": "イベント表示",
 };
 export const MAX_SECONDS = 86400;
 const isActor = (kind: TrackKind) => kind === "robot" || kind === "human";
@@ -102,6 +104,7 @@ export function newAction(map: SceneMap, track: Track, type: ActionType = ACTION
     text: "",
     state: "meeting",
     ...(type === "door-open" ? { doorId: track.doorId } : {}),
+    ...(type === "event-display" ? { eventKind: "fire" as const, eventWidth: 100, eventHeight: 100, x: 0, y: 0, runSeconds: 3 } : {}),
   };
 }
 
@@ -188,8 +191,9 @@ function point(value: Obj, label: string) {
   num(value.x, 0, AREA_WIDTH_MM, `${label}.x`);
   num(value.y, 0, AREA_HEIGHT_MM, `${label}.y`);
 }
-function yaw(value: unknown, label: string) {
-  check(finite(value, -180, 180) && value !== -180, `${label}.yaw must be in (-180, 180]`);
+function yaw(value: unknown, label: string, allowNegative180 = false) {
+  check(finite(value, -180, 180) && (allowNegative180 || value !== -180),
+    `${label}.yaw must be in ${allowNegative180 ? "[-180, 180]" : "(-180, 180]"}`);
 }
 function cell(value: unknown, label: string) {
   check(isCell(value), `${label} cell must be an integer in 0..${CELL_COUNT - 1}`);
@@ -241,6 +245,11 @@ function validateMap(map: unknown, identifier: (id: unknown, label: string) => v
     oneOf(room.material, ["wood", "tile", "carpet", "concrete"], "room.material");
     if (has(room, "appearance")) oneOf(room.appearance, ["standard", "elevator", "continuing-hall"], "room.appearance");
     if (has(room, "entranceEdge")) oneOf(room.entranceEdge, EDGES, "room.entranceEdge");
+    if (has(room, "label")) {
+      check(isObj(room.label), "room.label must be an object");
+      point(room.label, "room.label");
+      num(room.label.fontSize, 1, 200, "room.label.fontSize");
+    }
     check(Array.isArray(room.cells) && room.cells.length > 0, "room.cells must be a non-empty array");
     for (const item of room.cells) cell(item, "room");
     check(new Set(room.cells).size === room.cells.length, "room cell is duplicated");
@@ -259,6 +268,18 @@ function validateMap(map: unknown, identifier: (id: unknown, label: string) => v
     color(track.color, "track.color");
     check(typeof track.kind === "string" && Object.hasOwn(KINDS, track.kind), "track.kind is invalid");
     const kind = track.kind as TrackKind;
+    if (has(track, "expressions")) {
+      check(kind === "robot" && Array.isArray(track.expressions) && track.expressions.length <= 2000, "track.expressions is invalid");
+      for (const expression of track.expressions as unknown[]) {
+        check(isObj(expression), "expression must be an object");
+        identifier(expression.id, "expression");
+        check(EXPRESSIONS.some((item) => item.id === expression.expression), "expression is invalid");
+        time(expression.position, "expression.position");
+        num(expression.runSeconds, 0.1, MAX_SECONDS, "expression.runSeconds");
+        check((expression.position as number) + (expression.runSeconds as number) <= MAX_SECONDS, "expression end exceeds 86400 seconds");
+      }
+      total += track.expressions.length;
+    }
     check(typeof track.muted === "boolean" && typeof track.locked === "boolean", "track.muted/locked must be boolean");
     if (isActor(kind)) {
       check(isObj(track.initial), "track.initial is required");
@@ -315,7 +336,7 @@ function validateAction(
   time(action.position, "action.position");
   time(action.runSeconds, "action.runSeconds");
   point(action, "action");
-  yaw(action.yaw, "action");
+  yaw(action.yaw, "action", action.type === "move" && action.motion === "rotate");
   if (has(action, "coordinateMode")) oneOf(action.coordinateMode, ["grid", "free"], "action.coordinateMode");
   roomRef(action.roomId, rooms, "action");
   check(safeId(action.targetId), "action.targetId is invalid");
@@ -328,6 +349,11 @@ function validateAction(
   }
   if (has(action, "facingFor")) check(action.motion === "rotate" && safeId(action.facingFor), "action.facingFor is invalid");
   if (has(action, "displayTemplate")) oneOf(action.displayTemplate, DISPLAY_TEMPLATES, "action.displayTemplate");
+  if (has(action, "displayWidth") || has(action, "displayHeight")) {
+    check(action.type === "show", "display dimensions require a show action");
+    num(action.displayWidth, 1, AREA_WIDTH_MM, "action.displayWidth");
+    num(action.displayHeight, 1, AREA_HEIGHT_MM, "action.displayHeight");
+  }
   if (has(action, "hatchStyle")) oneOf(action.hatchStyle, HATCH_STYLES, "action.hatchStyle");
   if (has(action, "hatchColor")) color(action.hatchColor, "action.hatchColor");
   if (action.type === "unlock") check(typeof action.roomId === "string" && rooms.has(action.roomId), "unlock action.roomId does not resolve");
@@ -335,6 +361,16 @@ function validateAction(
     check(finite(action.runSeconds, 0.1, MAX_SECONDS) && finite((action.position as number) + (action.runSeconds as number), 0, MAX_SECONDS),
       "door opening end must follow start and be within 86400 seconds");
     check(has(action, "doorId"), "door opening target is required");
+  }
+  if (action.type === "event-display") {
+    oneOf(action.eventKind, ["fire", "dirt"], "action.eventKind");
+    num(action.eventWidth, 0, AREA_WIDTH_MM, "action.eventWidth");
+    num(action.eventHeight, 0, AREA_HEIGHT_MM, "action.eventHeight");
+    check((action.eventWidth as number) > 0 && (action.eventHeight as number) > 0, "event area must have positive dimensions");
+    check((action.x as number) + (action.eventWidth as number) <= AREA_WIDTH_MM &&
+      (action.y as number) + (action.eventHeight as number) <= AREA_HEIGHT_MM, "event area must lie within the map");
+    check((action.runSeconds as number) >= 0.1 && (action.position as number) + (action.runSeconds as number) <= MAX_SECONDS,
+      "event time must end within 86400 seconds");
   }
   if (has(action, "doorId")) {
     check(action.type === "unlock" || action.type === "door-open", "action.doorId is only allowed on unlock or door-open");
