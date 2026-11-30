@@ -28,6 +28,8 @@ export interface CameraOption {
 
 const ROBOT_MARKER_SIZE_MM = 40;
 const FRAME_TIMEOUT_MS = 10000;
+// この枚数ごとに、期待のIDに関係なく従来の3窓で全体を検出する(新しく現れたマーカーを見つけるため)。
+const FULL_SCAN_EVERY = 15;
 // Hubが別の測位を優先して拒否(close 1013)した場合の再試行回数。半開き接続の失効待ちを見込む。
 const MAX_REJECTIONS = 5;
 const CSV_ROW_LIMIT = 100000;
@@ -80,7 +82,7 @@ function useLocalizerRuntimeState() {
   const run = useRef({
     generation: 0, starting: false, stream: null as MediaStream | null, ws: null as WebSocket | null,
     wsTimer: 0 as number, rejections: 0, frameCallback: 0, pollTimer: 0 as number, bgWorker: null as Worker | null,
-    watchdog: 0 as number, frameId: 0,
+    watchdog: 0 as number, frameId: 0, robotIds: [] as number[],
     lastFrameAt: 0, lastVideoTime: -1, recording: false, rows: [] as string[], width: 0, height: 0,
     camera: "", wakeLock: null as WakeLockSentinel | null,
   });
@@ -180,7 +182,7 @@ function useLocalizerRuntimeState() {
       const detector = await loadDetector();
       if (generation !== state.generation) return;
       const stream = await navigator.mediaDevices.getUserMedia({ audio: false, video: {
-        width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 60 },
+        width: { ideal: 1280 }, height: { ideal: 720 },
         ...(selectedRef.current ? { deviceId: { exact: selectedRef.current } } : {}),
       } });
       if (generation !== state.generation) { stream.getTracks().forEach((track) => track.stop()); return; }
@@ -200,6 +202,7 @@ function useLocalizerRuntimeState() {
       state.lastVideoTime = -1;
       state.lastFrameAt = performance.now();
       state.frameId = 0;
+      state.robotIds = [];
       state.rejections = 0;
       connectPublisher(generation);
       try { state.wakeLock = await navigator.wakeLock?.request("screen") ?? null; } catch { state.wakeLock = null; }
@@ -218,9 +221,13 @@ function useLocalizerRuntimeState() {
         if (canvas.height !== height) canvas.height = height;
         ctx.drawImage(video, 0, 0);
         const config = buildConfig();
-        const found = detector.detect(ctx.getImageData(0, 0, width, height), [...REFERENCE_IDS, ...config.robots.map((robot) => robot.id)]);
+        // 期待するのは基準マーカーと、直前のフレームで見えていたロボット。視野にいないロボットのせいで毎回3窓の再検出にならないようにし、
+        // 新しく現れたマーカーを逃さないよう一定間隔で全体(3窓)を検出する。
+        const expectedIds = state.frameId % FULL_SCAN_EVERY === 0 ? undefined : [...REFERENCE_IDS, ...state.robotIds];
+        const found = detector.detect(ctx.getImageData(0, 0, width, height), expectedIds);
         const detections: Detection[] = found;
         const result = estimate(detections, config, width, height);
+        state.robotIds = result.robots.filter((robot) => robot.valid).map((robot) => robot.id);
         drawOverlay(ctx, detections, result);
         let capturedAt = startedAt;
         if (metadata?.captureTime !== undefined) {
