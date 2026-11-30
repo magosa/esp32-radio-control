@@ -20,6 +20,11 @@ interface CvDetectorParameters extends CvDeletable {
   cornerRefinementWinSize: number;
   cornerRefinementMaxIterations: number;
   cornerRefinementMinAccuracy: number;
+  adaptiveThreshWinSizeMin: number;
+  adaptiveThreshWinSizeMax: number;
+  adaptiveThreshWinSizeStep: number;
+  minMarkerPerimeterRate: number;
+  maxMarkerPerimeterRate: number;
 }
 
 export interface OpenCv {
@@ -48,7 +53,8 @@ export interface RawDetection {
 }
 
 export interface Detector {
-  detect(image: ImageDataLike): RawDetection[];
+  // expectedIds を渡すと、まず軽い検出(適応しきい値1窓)を行い、期待のIDが揃わないときだけ従来の3窓で再検出する。
+  detect(image: ImageDataLike, expectedIds?: readonly number[]): RawDetection[];
   delete(): void;
 }
 
@@ -70,34 +76,57 @@ export function initializeOpenCv(module: CvModule | null | undefined, timeoutMs 
 
 export function createDetector(cv: OpenCv): Detector {
   const dictionary = cv.getPredefinedDictionary(cv.DICT_4X4_50);
-  const parameters = new cv.aruco_DetectorParameters();
   const refine = new cv.aruco_RefineParameters(10, 3, true);
-  // Python版と同じSUBPIX条件に揃え、画像内で小さい紙マーカーの四隅を精緻化する。
-  parameters.cornerRefinementMethod = cv.CORNER_REFINE_SUBPIX;
-  parameters.cornerRefinementWinSize = 5;
-  parameters.cornerRefinementMaxIterations = 50;
-  parameters.cornerRefinementMinAccuracy = 0.01;
-  let detector: CvArucoDetector;
-  try { detector = new cv.aruco_ArucoDetector(dictionary, parameters, refine); }
-  finally { dictionary.delete(); parameters.delete(); refine.delete(); }
+  const build = (tune?: (parameters: CvDetectorParameters) => void): CvArucoDetector => {
+    const parameters = new cv.aruco_DetectorParameters();
+    // Python版と同じSUBPIX条件に揃え、画像内で小さい紙マーカーの四隅を精緻化する。
+    parameters.cornerRefinementMethod = cv.CORNER_REFINE_SUBPIX;
+    parameters.cornerRefinementWinSize = 5;
+    parameters.cornerRefinementMaxIterations = 50;
+    parameters.cornerRefinementMinAccuracy = 0.01;
+    tune?.(parameters);
+    try { return new cv.aruco_ArucoDetector(dictionary, parameters, refine); }
+    finally { parameters.delete(); }
+  };
+  let full: CvArucoDetector, fast: CvArucoDetector;
+  try {
+    full = build();
+    // 適応しきい値の窓を3→1にして検出時間を約70%減らす。周囲長の下限・上限は、想定サイズ(画像幅の約0.10〜0.14倍)の外を除く。
+    fast = build((p) => {
+      p.adaptiveThreshWinSizeMin = 11;
+      p.adaptiveThreshWinSizeMax = 11;
+      p.adaptiveThreshWinSizeStep = 10;
+      p.minMarkerPerimeterRate = 0.06;
+      p.maxMarkerPerimeterRate = 0.3;
+    });
+  } finally { dictionary.delete(); refine.delete(); }
+
+  const run = (detector: CvArucoDetector, gray: CvMat): RawDetection[] => {
+    const corners = new cv.MatVector(), ids = new cv.Mat(), rejected = new cv.MatVector();
+    try {
+      detector.detectMarkers(gray, corners, ids, rejected);
+      return Array.from(ids.data32S, (id, i) => {
+        const points = corners.get(i);
+        try {
+          return { id, corners: Array.from({ length: 4 }, (_, j): Point => [points.data32F[j * 2], points.data32F[j * 2 + 1]]) };
+        } finally { points.delete(); }
+      });
+    } finally { corners.delete(); ids.delete(); rejected.delete(); }
+  };
+
   return {
-    detect(image) {
+    detect(image, expectedIds) {
       const source = cv.matFromImageData(image);
-      const gray = new cv.Mat(), corners = new cv.MatVector(), ids = new cv.Mat();
-      const rejected = new cv.MatVector();
+      const gray = new cv.Mat();
       try {
         cv.cvtColor(source, gray, cv.COLOR_RGBA2GRAY);
-        detector.detectMarkers(gray, corners, ids, rejected);
-        return Array.from(ids.data32S, (id, i) => {
-          const points = corners.get(i);
-          try {
-            return { id, corners: Array.from({ length: 4 }, (_, j): Point => [points.data32F[j * 2], points.data32F[j * 2 + 1]]) };
-          } finally { points.delete(); }
-        });
-      } finally {
-        source.delete(); gray.delete(); corners.delete(); ids.delete(); rejected.delete();
-      }
+        if (expectedIds?.length) {
+          const found = run(fast, gray);
+          if (expectedIds.every((id) => found.some((m) => m.id === id))) return found;
+        }
+        return run(full, gray);
+      } finally { source.delete(); gray.delete(); }
     },
-    delete() { detector.delete(); },
+    delete() { full.delete(); fast.delete(); },
   };
 }

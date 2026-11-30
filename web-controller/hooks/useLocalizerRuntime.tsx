@@ -3,7 +3,7 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { useFleetSocket } from "@/hooks/useFleetSocket";
 import { createDetector, initializeOpenCv, type Detector } from "@/localization/detector";
-import { estimate, SCHEMA, type Detection, type LocalizerConfig, type PoseEstimate } from "@/localization/geometry";
+import { estimate, REFERENCE_IDS, SCHEMA, type Detection, type LocalizerConfig, type PoseEstimate } from "@/localization/geometry";
 import type { LocalizerInboundMessage } from "@/fleet/protocol";
 
 export type LocalizerRuntimeStatus = "idle" | "loading" | "running" | "error";
@@ -180,7 +180,7 @@ function useLocalizerRuntimeState() {
       const detector = await loadDetector();
       if (generation !== state.generation) return;
       const stream = await navigator.mediaDevices.getUserMedia({ audio: false, video: {
-        width: { ideal: 1280 }, height: { ideal: 720 },
+        width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 60 },
         ...(selectedRef.current ? { deviceId: { exact: selectedRef.current } } : {}),
       } });
       if (generation !== state.generation) { stream.getTracks().forEach((track) => track.stop()); return; }
@@ -211,19 +211,23 @@ function useLocalizerRuntimeState() {
       const ctx = canvas.getContext("2d", { willReadFrequently: true })!;
       const process = (metadata?: VideoFrameCallbackMetadata) => {
         const started = performance.now();
+        // captureTimeが無いときの撮影時刻。処理後ではなく処理の開始時刻にする(処理時間ぶん新しく見えるのを防ぐ)。
+        const startedAt = Date.now();
         const width = video.videoWidth, height = video.videoHeight;
         if (canvas.width !== width) canvas.width = width;
         if (canvas.height !== height) canvas.height = height;
         ctx.drawImage(video, 0, 0);
-        const found = detector.detect(ctx.getImageData(0, 0, width, height));
+        const config = buildConfig();
+        const found = detector.detect(ctx.getImageData(0, 0, width, height), [...REFERENCE_IDS, ...config.robots.map((robot) => robot.id)]);
         const detections: Detection[] = found;
-        const result = estimate(detections, buildConfig(), width, height);
+        const result = estimate(detections, config, width, height);
         drawOverlay(ctx, detections, result);
-        let capturedAt = Date.now();
+        let capturedAt = startedAt;
         if (metadata?.captureTime !== undefined) {
           const candidate = performance.timeOrigin + metadata.captureTime;
-          if (candidate <= capturedAt + 50 && candidate > capturedAt - 5000) capturedAt = candidate;
+          if (candidate <= Date.now() + 50 && candidate > Date.now() - 5000) capturedAt = candidate;
         }
+        state.lastVideoTime = video.currentTime;
         state.frameId++;
         state.width = width;
         state.height = height;
@@ -272,12 +276,18 @@ function useLocalizerRuntimeState() {
         };
         if (video.requestVideoFrameCallback) {
           state.frameCallback = video.requestVideoFrameCallback((_now, metadata) => trigger(metadata));
-          // ウィンドウ背面化(/run画面を前面表示時など)でrequestVideoFrameCallbackが停止した場合もWeb Worker経由でフルFPSを維持
+          // ウィンドウ背面化(/run画面を前面表示時など)でrequestVideoFrameCallbackが停止した場合もWeb Worker経由で処理を続ける。
+          // ただし映像が更新されていないときは、同じフレームを新しいものとして処理・送信しない。
+          const fallback = () => {
+            if (video.currentTime !== state.lastVideoTime) { trigger(undefined); return; }
+            if (bgWorker) bgWorker.postMessage(90);
+            else state.pollTimer = window.setTimeout(fallback, 120);
+          };
           if (bgWorker) {
-            bgWorker.onmessage = () => trigger(undefined);
+            bgWorker.onmessage = fallback;
             bgWorker.postMessage(90);
           } else {
-            state.pollTimer = window.setTimeout(() => trigger(undefined), 120);
+            state.pollTimer = window.setTimeout(fallback, 120);
           }
         } else if (bgWorker) {
           bgWorker.onmessage = () => {
