@@ -239,10 +239,12 @@ export function control(
     ? shortestTurn(effectiveYaw, normalizeYaw(bearing + 180))
     : forwardBearingErr;
 
-  // Stop-Turn-Go 原則：向きが大きくずれている場合はその場旋回で合わせ直す。高FPS連続巡航中(>100mm)は28°まで緩やかに車線維持して不要な途中停止を防ぐ
+  // Stop-Turn-Go 原則：長距離の走り出し時(consecutiveLinearSteps===0)は14°以内に正面を向けてから発進し、
+  // 連続巡航中(consecutiveLinearSteps>0)は28°まで差動ステアで滑らかに車線維持して不要な途中停止を防ぐ
   const highFpsForTurn = (runtime?.cameraFps ?? 0) >= 4;
+  const startingLongMove = (runtime?.consecutiveLinearSteps ?? 0) === 0 && posErrMm > CREEP_RADIUS_MM;
   const turnFirstDeg = isCalibrated
-    ? (posErrMm <= CREEP_RADIUS_MM || highFpsForTurn ? 28 : 22)
+    ? (startingLongMove ? 14 : (posErrMm <= CREEP_RADIUS_MM || highFpsForTurn ? 28 : 22))
     : TURN_FIRST_DEG;
   if (Math.abs(bearingErr) > turnFirstDeg) {
     const s = spin(bearingErr, limits, calibration, runtime?.stallBoostPwm ?? 0);
@@ -348,12 +350,13 @@ export function control(
   );
   const trimOffset = (targetPwm * totalTrimRatio) / 2;
 
-  // 角度不感帯を保ちつつ、連続巡航中は3°から滑らかに車線維持(±10 PWM)、クリープ中は±2 PWMに抑制
-  const maxSteer = phase === "creep" ? 2 : (continuous ? 10 : 4);
-  const steerDeadband = continuous ? 3 : 6;
+  // 連続巡航中は2.5°から十分な差動ステア(±20 PWM)＋上下ヘッドルームで直進を維持し、クリープ中は±4 PWMに抑制
+  const maxSteer = phase === "creep" ? 4 : (continuous ? 20 : 6);
+  const steerDeadband = continuous ? 2.5 : 5;
   const effectiveSteerErr = Math.abs(bearingErr) <= steerDeadband ? 0 : bearingErr;
-  const steer = clamp(effectiveSteerErr * (continuous ? 0.35 : 0.25), -maxSteer, maxSteer);
-  const minWheel = Math.max(115, effectiveMinPwm - 8);
+  const steer = clamp(effectiveSteerErr * (continuous ? 0.85 : 0.35), -maxSteer, maxSteer);
+  const minWheel = Math.max(115, effectiveMinPwm - (continuous ? 20 : 8));
+  const maxWheel = continuous ? Math.min(200, effectiveMaxPwm + 15) : effectiveMaxPwm;
 
   let left: number;
   let right: number;
@@ -361,11 +364,11 @@ export function control(
 
   // カメラ座標系(+Y下向き)では、前進時に L > R で yaw 増加(+)、R > L で yaw 減少(-)となる
   if (useReverse) {
-    left = Math.round(clamp(targetPwm - trimOffset - steer, minWheel, effectiveMaxPwm));
-    right = Math.round(clamp(targetPwm + trimOffset + steer, minWheel, effectiveMaxPwm));
+    left = Math.round(clamp(targetPwm - trimOffset - steer, minWheel, maxWheel));
+    right = Math.round(clamp(targetPwm + trimOffset + steer, minWheel, maxWheel));
   } else {
-    left = Math.round(clamp(targetPwm - trimOffset + steer, minWheel, effectiveMaxPwm));
-    right = Math.round(clamp(targetPwm + trimOffset - steer, minWheel, effectiveMaxPwm));
+    left = Math.round(clamp(targetPwm - trimOffset + steer, minWheel, maxWheel));
+    right = Math.round(clamp(targetPwm + trimOffset - steer, minWheel, maxWheel));
   }
 
   let candidateDrive: Drive = { cmd, speedL: left, speedR: right, durationMs, continuous };
