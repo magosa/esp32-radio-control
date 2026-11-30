@@ -47,7 +47,6 @@
   #include <Arduino_GFX_Library.h>
 #endif
 #include <esp_mac.h> // esp_read_mac() : WiFi/BT初期化前でめEACアドレスを取得可能
-#include "signage_images.h"
 
 // ----------------------------------------------------------------------------
 // 表惁E��ンジンの型定義 (enum/struct) はファイル先頭で宣言しておく、E
@@ -183,10 +182,12 @@ struct ExpressionParams {
   #define TFT_PANEL_W 320
   #define TFT_PANEL_H 170
   #define TFT_ROTATION 1
+  #include "signage_images_landscape.h"
 #else
   #define TFT_PANEL_W 170
   #define TFT_PANEL_H 320
   #define TFT_ROTATION 0
+  #include "signage_images.h"
 #endif
 #if DISPLAY_ORIENTATION == ORIENT_PORTRAIT
 const int SPLIT_BOTTOM_Y = TFT_PANEL_H / 2;         // 下半分(センサー情報/アラート)の開始Y座標
