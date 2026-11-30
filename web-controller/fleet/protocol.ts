@@ -399,7 +399,7 @@ export interface RobotPoseState {
   yMm?: number;
   headingDeg?: number;
   insideField?: boolean;
-  // 姿勢を受信してからの経過(ms)
+  // 姿勢の撮影からの経過(ms)。撮影時刻が信用できないときだけ受信時刻から数える。
   ageMs?: number;
 }
 

@@ -3,7 +3,7 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { useFleetSocket } from "@/hooks/useFleetSocket";
 import { createDetector, initializeOpenCv, type Detector } from "@/localization/detector";
-import { estimate, SCHEMA, type Detection, type LocalizerConfig, type PoseEstimate } from "@/localization/geometry";
+import { estimate, REFERENCE_IDS, SCHEMA, type Detection, type LocalizerConfig, type PoseEstimate } from "@/localization/geometry";
 import type { LocalizerInboundMessage } from "@/fleet/protocol";
 
 export type LocalizerRuntimeStatus = "idle" | "loading" | "running" | "error";
@@ -28,6 +28,8 @@ export interface CameraOption {
 
 const ROBOT_MARKER_SIZE_MM = 40;
 const FRAME_TIMEOUT_MS = 10000;
+// この枚数ごとに、期待のIDに関係なく従来の3窓で全体を検出する(新しく現れたマーカーを見つけるため)。
+const FULL_SCAN_EVERY = 15;
 // Hubが別の測位を優先して拒否(close 1013)した場合の再試行回数。半開き接続の失効待ちを見込む。
 const MAX_REJECTIONS = 5;
 const CSV_ROW_LIMIT = 100000;
@@ -80,7 +82,7 @@ function useLocalizerRuntimeState() {
   const run = useRef({
     generation: 0, starting: false, stream: null as MediaStream | null, ws: null as WebSocket | null,
     wsTimer: 0 as number, rejections: 0, frameCallback: 0, pollTimer: 0 as number, bgWorker: null as Worker | null,
-    watchdog: 0 as number, frameId: 0,
+    watchdog: 0 as number, frameId: 0, robotIds: [] as number[],
     lastFrameAt: 0, lastVideoTime: -1, recording: false, rows: [] as string[], width: 0, height: 0,
     camera: "", wakeLock: null as WakeLockSentinel | null,
   });
@@ -200,6 +202,7 @@ function useLocalizerRuntimeState() {
       state.lastVideoTime = -1;
       state.lastFrameAt = performance.now();
       state.frameId = 0;
+      state.robotIds = [];
       state.rejections = 0;
       connectPublisher(generation);
       try { state.wakeLock = await navigator.wakeLock?.request("screen") ?? null; } catch { state.wakeLock = null; }
@@ -211,19 +214,27 @@ function useLocalizerRuntimeState() {
       const ctx = canvas.getContext("2d", { willReadFrequently: true })!;
       const process = (metadata?: VideoFrameCallbackMetadata) => {
         const started = performance.now();
+        // captureTimeが無いときの撮影時刻。処理後ではなく処理の開始時刻にする(処理時間ぶん新しく見えるのを防ぐ)。
+        const startedAt = Date.now();
         const width = video.videoWidth, height = video.videoHeight;
         if (canvas.width !== width) canvas.width = width;
         if (canvas.height !== height) canvas.height = height;
         ctx.drawImage(video, 0, 0);
-        const found = detector.detect(ctx.getImageData(0, 0, width, height));
+        const config = buildConfig();
+        // 期待するのは基準マーカーと、直前のフレームで見えていたロボット。視野にいないロボットのせいで毎回3窓の再検出にならないようにし、
+        // 新しく現れたマーカーを逃さないよう一定間隔で全体(3窓)を検出する。
+        const expectedIds = state.frameId % FULL_SCAN_EVERY === 0 ? undefined : [...REFERENCE_IDS, ...state.robotIds];
+        const found = detector.detect(ctx.getImageData(0, 0, width, height), expectedIds);
         const detections: Detection[] = found;
-        const result = estimate(detections, buildConfig(), width, height);
+        const result = estimate(detections, config, width, height);
+        state.robotIds = result.robots.filter((robot) => robot.valid).map((robot) => robot.id);
         drawOverlay(ctx, detections, result);
-        let capturedAt = Date.now();
+        let capturedAt = startedAt;
         if (metadata?.captureTime !== undefined) {
           const candidate = performance.timeOrigin + metadata.captureTime;
-          if (candidate <= capturedAt + 50 && candidate > capturedAt - 5000) capturedAt = candidate;
+          if (candidate <= Date.now() + 50 && candidate > Date.now() - 5000) capturedAt = candidate;
         }
+        state.lastVideoTime = video.currentTime;
         state.frameId++;
         state.width = width;
         state.height = height;
@@ -272,12 +283,18 @@ function useLocalizerRuntimeState() {
         };
         if (video.requestVideoFrameCallback) {
           state.frameCallback = video.requestVideoFrameCallback((_now, metadata) => trigger(metadata));
-          // ウィンドウ背面化(/run画面を前面表示時など)でrequestVideoFrameCallbackが停止した場合もWeb Worker経由でフルFPSを維持
+          // ウィンドウ背面化(/run画面を前面表示時など)でrequestVideoFrameCallbackが停止した場合もWeb Worker経由で処理を続ける。
+          // ただし映像が更新されていないときは、同じフレームを新しいものとして処理・送信しない。
+          const fallback = () => {
+            if (video.currentTime !== state.lastVideoTime) { trigger(undefined); return; }
+            if (bgWorker) bgWorker.postMessage(90);
+            else state.pollTimer = window.setTimeout(fallback, 120);
+          };
           if (bgWorker) {
-            bgWorker.onmessage = () => trigger(undefined);
+            bgWorker.onmessage = fallback;
             bgWorker.postMessage(90);
           } else {
-            state.pollTimer = window.setTimeout(() => trigger(undefined), 120);
+            state.pollTimer = window.setTimeout(fallback, 120);
           }
         } else if (bgWorker) {
           bgWorker.onmessage = () => {

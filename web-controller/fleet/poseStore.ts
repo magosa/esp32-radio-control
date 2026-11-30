@@ -111,15 +111,17 @@ export class PoseStore {
     this.referenceIds = frame.referenceIds;
     this.extrinsicsOk = frame.extrinsicsOk;
     this.frameTimes = [...this.frameTimes, now].slice(-STATS_WINDOW);
-    const latency = now - frame.capturedAt;
-    if (latency >= -50 && latency < 10000) this.latencies = [...this.latencies, Math.max(0, latency)].slice(-STATS_WINDOW);
+    const plausible = frame.capturedAt <= now + 50 && frame.capturedAt >= now - 5000;
+    // 姿勢の時刻は撮影時刻にする。受信時刻だと「撮影→受信」の遅れが姿勢の古さに入らない。
+    const capturedAt = plausible ? Math.min(frame.capturedAt, now) : now;
+    this.latencies = [...this.latencies, now - capturedAt].slice(-STATS_WINDOW);
     this.clearCurrent();
     for (const marker of frame.markers) {
       if (!marker.valid) continue;
       const track = this.track(marker.markerId);
       const xMm = (marker.x as number) / 1600 * field.widthMm;
       const yMm = (marker.y as number) / 900 * field.heightMm;
-      const pose: TrackedPose = { xMm, yMm, headingDeg: marker.yawDeg as number, insideField: marker.insideField === true, at: now };
+      const pose: TrackedPose = { xMm, yMm, headingDeg: marker.yawDeg as number, insideField: marker.insideField === true, at: capturedAt };
       if (this.accepts(track, pose)) {
         track.lastAccepted = pose;
         track.current = pose;

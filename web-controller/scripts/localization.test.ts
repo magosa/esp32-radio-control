@@ -190,3 +190,26 @@ test("1080p frame with small, blurred, low-contrast paper and robot markers", ()
     assert.equal(result.robots.filter((r) => r.valid).length, 2);
   } finally { source.delete(); blurred.delete(); }
 });
+
+// 1280x720の白い床に、辺 side px のマーカー(ID 3)を1つ置いた画像。
+function oneMarker(side: number) {
+  const width = 1280, height = 720, data = new Uint8ClampedArray(width * height * 4).fill(200);
+  for (let y = -6; y < side + 6; y++) for (let x = -6; x < side + 6; x++) {
+    const u = Math.floor(x / side * 6), v = Math.floor(y / side * 6);
+    const outside = x < 0 || y < 0 || x >= side || y >= side;
+    const white = outside || (u > 0 && u < 5 && v > 0 && v < 5 && ((codes[3] >> (15 - ((v - 1) * 4 + u - 1))) & 1));
+    const i = ((200 + y) * width + 300 + x) * 4;
+    data[i] = data[i + 1] = data[i + 2] = white ? 200 : 50;
+  }
+  return { width, height, data };
+}
+
+test("with expected IDs, the fast pass finds a marker of the expected size", () => {
+  assert.deepEqual(detector.detect(oneMarker(60), [3]).map((m) => m.id), [3]);
+});
+
+test("with expected IDs, a marker the fast pass misses is still found by the full pass", () => {
+  // 辺160pxは想定サイズ(辺44〜66px)より大きく、高速パスの周囲長の上限を超える。
+  assert.deepEqual(detector.detect(oneMarker(160), [3]).map((m) => m.id), [3]);
+  assert.deepEqual(detector.detect(oneMarker(60), [3, 7]).map((m) => m.id), [3], "a missing expected ID falls back to the full pass");
+});

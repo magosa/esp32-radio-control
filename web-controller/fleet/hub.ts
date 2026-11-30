@@ -28,6 +28,8 @@ import type {
 const SWEEP_INTERVAL_MS = 1000;
 // シーン実行の制御周期。poseFrame(約10Hz)より短く、命令の再送(800ms以内)に十分な間隔。
 const RUN_TICK_MS = 100;
+// 測位フレームの到着でも制御を動かす。このミリ秒より短い間隔では再計算しない。
+const RUN_FRAME_TICK_MIN_GAP_MS = 20;
 // poseFrameは約10Hzで届くため、UIへのposeState配信はこの間隔に間引く。
 const POSE_BROADCAST_INTERVAL_MS = 100;
 // この時間何も届かない測位接続は無効とみなし、新しい接続を受け付ける。
@@ -54,6 +56,7 @@ export class FleetHub {
   private exhibit: ExhibitSession = initialExhibit(Date.now());
   private runner: SceneRunner;
   private runTimer: NodeJS.Timeout | null = null;
+  private lastRunTickAt = 0;
   private runMapId: string | null = null;
   // シーン実行が駆動を引き継いでいる機体。終了で手動へ戻す。
   private runDevices: string[] = [];
@@ -318,6 +321,8 @@ export class FleetHub {
         if (!frame) return;
         this.poses.ingest(frame, this.fieldStore.get());
         this.schedulePoseBroadcast();
+        // 固定100msの待ちを入れず、新しい位置が届いたらすぐ制御に反映する(最小間隔は過剰な再計算を避けるため)。
+        if (this.runTimer && Date.now() - this.lastRunTickAt >= RUN_FRAME_TICK_MIN_GAP_MS) this.runTick();
       } else if (msg.type === "localizerStatus" && (msg.state === "running" || msg.state === "stopped")) {
         this.poses.onStatus(msg.state, typeof msg.reason === "string" ? msg.reason.slice(0, 200) : undefined);
         this.broadcastPoseState();
@@ -653,6 +658,7 @@ export class FleetHub {
   }
 
   private runTick(): void {
+    this.lastRunTickAt = Date.now();
     this.runner.tick({ poses: this.getPoseState(), robots: this.store.getRobots(), online: (id) => this.registry.getDeviceState(id)?.status === "online" });
     this.syncRunHandover();
     if (!this.runner.prepared && this.runTimer) {
