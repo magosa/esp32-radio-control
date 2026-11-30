@@ -11,7 +11,7 @@ import styles from "./mapEditor.module.css";
 
 export const TOOL_LABELS: Record<MapTool, string> = {
   room: "部屋", corridor: "廊下", erase: "消しゴム", elevator: "エレベーター",
-  select: "選択", door: "自動ドア", gate: "フラッパーゲート", partition: "間仕切り壁", furniture: "家具", charging: "充電スペース",
+  select: "選択", label: "部屋名・廊下名", door: "自動ドア", gate: "フラッパーゲート", partition: "間仕切り壁", furniture: "家具", charging: "充電スペース",
 };
 export const FURNITURE_LABELS: Record<FurnitureType, string> = {
   desk: "机", chair: "椅子", plant: "植物", "reception-monitor": "受付モニター",
@@ -41,6 +41,7 @@ export function MapEditorTools({ session }: { session: MapEditSession }) {
     </Group>
     <Group label="ツール">
       {tools.map((item) => <ToggleButton key={item} pressed={tool === item} onClick={() => session.setTool(item)}>{TOOL_LABELS[item]}</ToggleButton>)}
+      {mode === "zoning" && <ToggleButton pressed={false} onClick={() => session.setTool("label")}>部屋名・廊下名</ToggleButton>}
     </Group>
     {mode === "zoning" && (tool === "room" || tool === "corridor" || tool === "erase") && <Group label="描き方">
       <ToggleButton pressed={session.drawMode() === "brush"} onClick={() => session.setDrawMode("brush")}>自由に塗る</ToggleButton>
@@ -62,5 +63,6 @@ export function MapEditorTools({ session }: { session: MapEditSession }) {
       {tool === "door" ? "壁の近くにカーソルを合わせ、ハイライトされた場所をクリックして設置します。"
         : "扉の長さ方向へドラッグして入口幅を140〜240mm（20mm単位）に調整し、離して設置します。側枠の標準奥行きは20mmです。"}
     </p>}
+    {tool === "label" && <p className={styles.hint}>名前をドラッグして移動、選択枠の角をドラッグして文字サイズを変更します。再生・展示の表示は右側の「部屋名を表示」で切り替えます。</p>}
   </div>;
 }

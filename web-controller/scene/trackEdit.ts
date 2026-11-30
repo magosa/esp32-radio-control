@@ -24,10 +24,11 @@ const ALLOWED: Record<TrackKind, readonly ActionType[]> = {
   room: ["event-start", "event-end", "unlock", "wait"],
   display: ["show", "hide", "wait"],
   door: ["door-open"],
+  event: ["event-display"],
 };
 const ACTION_LABELS: Record<ActionType, string> = {
   move: "移動", show: "表示", hide: "表示を消去", "event-start": "イベント発生",
-  "event-end": "イベント終了", unlock: "ドア解錠", wait: "待機", "door-open": "開閉指示",
+  "event-end": "イベント終了", unlock: "ドア解錠", wait: "待機", "door-open": "開閉指示", "event-display": "イベント表示",
 };
 
 export const trackKindLabel = (kind: TrackKind): string => KINDS[kind];
@@ -208,7 +209,7 @@ export function duplicateAction(map: SceneMap, actionId: string, makeId: IdFacto
   copy.id = makeId();
   copy.position = Math.round((source.position + COPY_OFFSET_S) * 1e6) / 1e6;
   copy.name = `${source.name.slice(0, MAX_NAME - COPY_SUFFIX.length)}${COPY_SUFFIX}`;
-  if (copy.type === "show" || copy.type === "event-start") copy.targetId = makeId();
+  if (copy.type === "show" || copy.type === "event-start" || copy.type === "event-display") copy.targetId = makeId();
   owner.actions.push(copy);
   checkSequence(owner);
   return { map: finish(result), actionId: copy.id };

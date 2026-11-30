@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { cellIndex } from "../../scene/grid";
+import { roomLabelsVisible } from "../../scene/floorPlan";
 import { MAP_UNDO_LIMIT, createMapEditSession, type MapEditSession } from "../../scene/mapEditSession";
 import { toJapanese } from "../../scene/mapEditMessages";
 import { validateProject } from "../../scene/model";
@@ -59,6 +60,37 @@ test("source map is never changed", () => {
   s.setGrid(40);
   s.undo();
   assert.deepEqual(source, before);
+});
+
+test("label edits are isolated, undoable and reject invalid values", () => {
+  const source = emptyMap(room("a", rect(0, 0, 3, 3)));
+  const s = session(source);
+  const label = { x: 300, y: 200, fontSize: 30 };
+  s.setRoomLabel("a", label);
+  assert.deepEqual(s.draft().rooms[0].label, label);
+  assert.equal(source.rooms[0].label, undefined);
+  s.undo();
+  assert.equal(s.draft().rooms[0].label, undefined);
+  s.redo();
+  assert.deepEqual(s.draft().rooms[0].label, label);
+  s.setRoomLabel("a", { ...label, fontSize: Infinity });
+  assert.match(s.error() ?? "", /不正/);
+  assert.deepEqual(s.draft().rooms[0].label, label);
+});
+
+test("custom labels are visible when visibility is unspecified, but an explicit setting wins", () => {
+  const s = session(emptyMap(room("a", rect(0, 0, 3, 3))));
+  assert.equal(roomLabelsVisible(s.draft()), false);
+  s.setRoomLabel("a", { x: 100, y: 120, fontSize: 24 });
+  assert.equal(roomLabelsVisible(s.draft()), true);
+  s.setRoomLabels(false);
+  assert.equal(roomLabelsVisible(s.draft()), false);
+  s.setRoomLabels(true);
+  assert.equal(roomLabelsVisible(s.draft()), true);
+  s.undo();
+  assert.equal(roomLabelsVisible(s.draft()), false);
+  s.undo();
+  assert.equal(roomLabelsVisible(s.draft()), true);
 });
 
 test("door confirmation mode is a draft edit with undo and redo", () => {
@@ -175,21 +207,42 @@ test("failed operations keep the draft and history and report a Japanese reason"
   assert.match(s.error() ?? "", /重なっています/);
   assert.deepEqual(s.draft(), before);
   assert.equal(s.canUndo(), false);
-  s.setTool("erase");
-  drag(s, cellIndex(0, 0), cellIndex(3, 3));
-  assert.match(s.error() ?? "", /最後のセル/);
-  assert.deepEqual(s.draft(), before);
-  assert.equal(s.canUndo(), false);
 });
 
 test("a successful operation clears the previous error", () => {
-  const s = session(emptyMap(room("a", rect(0, 0, 3, 3))));
-  s.setTool("erase");
+  const s = session(emptyMap(room("a", rect(0, 0, 3, 3)), room("b", rect(5, 0, 8, 3))));
   s.setDrawMode("rectangle");
-  drag(s, cellIndex(0, 0), cellIndex(3, 3));
+  drag(s, cellIndex(2, 1), cellIndex(6, 2));
   assert.notEqual(s.error(), null);
+  s.setTool("erase");
   drag(s, cellIndex(0, 0), cellIndex(0, 0));
   assert.equal(s.error(), null);
+});
+
+test("whole-region erase confirms dependencies, supports cancel, undo and an empty map", () => {
+  const source = emptyMap(room("a", [0]));
+  source.tracks = [track({ kind: "room", roomId: "a", actions: [{
+    id: "event", name: "発生", type: "event-start", position: 0, runSeconds: 1, x: 0, y: 0,
+    yaw: 0, roomId: "a", targetId: "event-target", text: "", state: "fire",
+  }] })];
+  const s = session(source);
+  s.setTool("erase");
+  drag(s, 0, 0);
+  assert.match(s.eraseConfirmation() ?? "", /動作 1件/);
+  assert.deepEqual(s.draft(), source);
+  s.confirmErase(false);
+  assert.deepEqual(s.draft(), source);
+  assert.equal(s.canUndo(), false);
+  drag(s, 0, 0);
+  s.confirmErase(true);
+  assert.deepEqual(s.draft().rooms, []);
+  assert.deepEqual(s.draft().tracks, []);
+  assert.equal(s.selectedRoomId(), null);
+  assert.equal(s.result().ok, true);
+  s.undo();
+  assert.deepEqual(s.draft(), source);
+  s.redo();
+  assert.deepEqual(s.draft().rooms, []);
 });
 
 test("a partition warning is cleared by the next action, whether it succeeds or fails", () => {
@@ -560,6 +613,21 @@ test("region settings and deletion go through the session", () => {
   assert.equal(s.draft().rooms.length, 1);
 });
 
+test("a room can be designated as an elevator without changing its size or adding an entrance", () => {
+  const s = session(emptyMap(room("a", [0, 1, 55])));
+  const before = structuredClone(s.draft());
+  s.setRoomProps({ appearance: "elevator" });
+  assert.equal(s.draft().rooms[0].appearance, "elevator");
+  assert.deepEqual(s.draft().rooms[0].cells, before.rooms[0].cells);
+  assert.deepEqual(s.draft().floorPlan, before.floorPlan);
+  s.undo();
+  assert.deepEqual(s.draft(), before);
+  s.redo();
+  assert.equal(s.draft().rooms[0].appearance, "elevator");
+  s.setRoomProps({ kind: "corridor" });
+  assert.equal(s.draft().rooms[0].appearance, "standard");
+});
+
 test("subscribe notifies on changes and stops after unsubscribe", () => {
   const s = session();
   let count = 0;
@@ -713,7 +781,7 @@ test("placeDoorAt places a door of the selected width and selects it", () => {
   assert.match(s.error() ?? "", /壁の近く/);
 });
 
-test("result: rejects a drag in progress, bad names, empty maps and empty regions", () => {
+test("result: rejects a drag in progress, bad names and empty regions", () => {
   const s = session(emptyMap(room("a", [0, 1])));
   s.addRegionOfTool();
   s.setDrawMode("rectangle");
@@ -735,8 +803,7 @@ test("result: rejects a drag in progress, bad names, empty maps and empty region
   s.setName("😀".repeat(61));
   assert.equal(s.result().ok, false);
   const none = session(emptyMap());
-  assert.deepEqual(none.result(), { ok: false, error: "1つ以上の領域を描いてください。" });
-  assert.equal(none.error(), "1つ以上の領域を描いてください。");
+  assert.equal(none.result().ok, true);
 });
 
 test("result: returns a trimmed copy that later edits do not change", () => {

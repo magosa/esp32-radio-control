@@ -1,14 +1,15 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState, type PointerEvent, type ReactNode } from "react";
-import { HumanFigure, MapLabel } from "@/components/mapLayers";
+import { DisplayResizeHandles, HumanFigure, MapLabel } from "@/components/mapLayers";
 import {
   actionFields, applyUnlockTarget, endTargets, openActionDraft, setMotion, unlockTargets, validateAction, type FieldSpec,
 } from "@/scene/actionEdit";
-import { pickPoint, pickRoom as resolvePickRoom } from "@/scene/coordinatePick";
+import { constrainAxis, pickPoint, pickRoom as resolvePickRoom } from "@/scene/coordinatePick";
 import { roomAnchor } from "@/scene/floorPlan";
 import { mergedDoors } from "@/scene/equipment";
-import { ROBOT_SIDE_MM, VIEW_HEIGHT, cellPath, clientToMm, headingArrow, svgAngle, svgY, type Point } from "@/scene/mapView";
+import { ROBOT_SIDE_MM, cellPath, clientToMm, displayLayout, headingArrow, resizeDisplayBox, svgAngle, svgY, textMm,
+  type DisplayCorner, type DisplaySize, type Point } from "@/scene/mapView";
 import { actionPreview, type ActionPreview } from "@/scene/timedPlan";
 import { actionTypeLabel, addActionToTrack, replaceAction, setInitialPose } from "@/scene/trackEdit";
 import type { Action, Pose, SceneMap, Track, TrackKind } from "@/scene/types";
@@ -124,6 +125,9 @@ function ActionOverlay({ map, track, action, preview, scale }: {
   const actor = track.kind === "robot" || track.kind === "human";
   const finite = Number.isFinite(action.x) && Number.isFinite(action.y);
   const door = action.type === "door-open" ? mergedDoors(map).find((door) => door.memberIds.includes(action.doorId ?? "")) : undefined;
+  const size = action.displayWidth !== undefined && action.displayHeight !== undefined
+    ? { width: action.displayWidth, height: action.displayHeight } : undefined;
+  const box = displayLayout(action.text, textMm(14, scale), { x: action.x, y: action.y }, size);
   return <g className={styles.overlay}>
     {door && <line x1={door.opening.x1} y1={svgY(door.opening.y1)} x2={door.opening.x2} y2={svgY(door.opening.y2)}
       stroke={track.color} strokeWidth={8} />}
@@ -151,12 +155,15 @@ function ActionOverlay({ map, track, action, preview, scale }: {
         </g>
       </g>
     </>}
-    {track.kind === "display" && action.type === "show" && finite && <g transform={`translate(${action.x} ${svgY(action.y)})`}
-      className={styles.dragHandle} data-placement-handle="position" data-testid="action-position-handle">
-      <title>表示位置をドラッグして変更</title>
-      <circle r={30} fill="transparent" />
-      <MapLabel x={0} y={VIEW_HEIGHT} text={action.text} template={action.displayTemplate} color={track.color} scale={scale} />
-      <Caption x={action.x} y={action.y} text="表示位置" />
+    {track.kind === "display" && action.type === "show" && finite && <g data-display-box=""
+      data-box-x={box.x} data-box-y={box.y} data-box-width={box.width} data-box-height={box.height}>
+      <g className={styles.dragHandle} data-placement-handle="position" data-testid="action-position-handle">
+        <title>表示位置をドラッグして変更</title>
+        <MapLabel x={action.x} y={action.y} text={action.text} template={action.displayTemplate} color={track.color} scale={scale}
+          width={size?.width} height={size?.height} />
+      </g>
+      <DisplayResizeHandles box={box} scale={scale} />
+      <Caption x={box.x} y={box.y} text="表示位置" />
     </g>}
   </g>;
 }
@@ -177,6 +184,7 @@ function previewNote(map: SceneMap, track: Track, action: Action, preview: Actio
       case "event-end": return "選んだイベントをこの時刻に終了します。";
       case "unlock": return "このバーの間だけ、対象のドアが接近に反応します。";
       case "door-open": return `開始 ${fmt(action.position)}秒に開き始め、終了 ${fmt(action.position + action.runSeconds)}秒に閉じ始めます。通過中は安全のため閉鎖を待ちます。`;
+      case "event-display": return "指定範囲にイベントを表示します。";
     }
   })();
   return preview?.warning ? `${base} ${preview.warning}` : base;
@@ -215,7 +223,9 @@ export interface ActionFormProps {
 }
 
 const DEFAULTS: Record<string, string> = { displayTemplate: "label", hatchStyle: "diagonal" };
-type PlacementTarget = { kind: "position"; offset: Point } | { kind: "rotation"; pivot: Point; startAngle: number };
+type PlacementTarget = { kind: "position"; offset: Point; size?: DisplaySize } |
+  { kind: "resize"; anchor: Point; corner: DisplayCorner; offset: Point } |
+  { kind: "rotation"; pivot: Point; startAngle: number };
 
 export function ActionForm({ map, layout, track, action, update, requestPick }: ActionFormProps) {
   const [fieldError, setFieldError] = useState<string | null>(null);
@@ -244,7 +254,24 @@ export function ActionForm({ map, layout, track, action, update, requestPick }: 
     const point = pointerPoint(event);
     if (!point) return;
     let target: PlacementTarget;
-    if (handle === "position") target = { kind: "position", offset: { x: point.x - action.x, y: point.y - action.y } };
+    const boxElement = event.target.closest("[data-display-box]");
+    const box = boxElement ? {
+      x: Number(boxElement.getAttribute("data-box-x")), y: Number(boxElement.getAttribute("data-box-y")),
+      width: Number(boxElement.getAttribute("data-box-width")), height: Number(boxElement.getAttribute("data-box-height")),
+    } : null;
+    if (handle === "position") {
+      const center = box ?? action;
+      target = { kind: "position", offset: { x: point.x - center.x, y: point.y - center.y },
+        ...(box ? { size: { width: box.width, height: box.height } } : {}) };
+    } else if (handle === "resize" && box) {
+      const element = event.target.closest("[data-resize-x]")!;
+      const x: -1 | 1 = Number(element.getAttribute("data-resize-x")) === 1 ? 1 : -1;
+      const y: -1 | 1 = Number(element.getAttribute("data-resize-y")) === 1 ? 1 : -1;
+      const corner: DisplayCorner = { x, y };
+      const dragged = { x: box.x + x * box.width / 2, y: box.y + y * box.height / 2 };
+      target = { kind: "resize", corner, anchor: { x: box.x - x * box.width / 2, y: box.y - y * box.height / 2 },
+        offset: { x: point.x - dragged.x, y: point.y - dragged.y } };
+    }
     else if (handle === "rotation" && preview?.from) {
       const pivot = { x: preview.from.x, y: preview.from.y };
       target = { kind: "rotation", pivot, startAngle: Math.atan2(point.y - pivot.y, point.x - pivot.x) * 180 / Math.PI };
@@ -261,13 +288,25 @@ export function ActionForm({ map, layout, track, action, update, requestPick }: 
     const point = pointerPoint(event);
     if (!point) return;
     if (current.target.kind === "position") {
-      const next = pickPoint(layout, { x: point.x - current.target.offset.x, y: point.y - current.target.offset.y }, "free");
-      change({ ...next, coordinateMode: "free" });
+      let destination = { x: point.x - current.target.offset.x, y: point.y - current.target.offset.y };
+      if (event.shiftKey && action.type === "move" && preview?.from) destination = constrainAxis(preview.from, destination);
+      const next = pickPoint(layout, destination, "free");
+      if (current.target.size) {
+        const box = displayLayout(action.text, 14, next, current.target.size);
+        const position = pickPoint(layout, box, "free");
+        change({ ...position, coordinateMode: "free", displayWidth: box.width, displayHeight: box.height });
+      } else change({ ...next, coordinateMode: "free" });
+    } else if (current.target.kind === "resize") {
+      const { anchor, corner, offset } = current.target;
+      const box = resizeDisplayBox(anchor, corner, { x: point.x - offset.x, y: point.y - offset.y });
+      const position = pickPoint(layout, box, "free");
+      change({ ...position, coordinateMode: "free", displayWidth: box.width, displayHeight: box.height });
     } else {
       const { pivot, startAngle } = current.target;
       if (Math.hypot(point.x - pivot.x, point.y - pivot.y) < 1) return;
       const angle = Math.atan2(point.y - pivot.y, point.x - pivot.x) * 180 / Math.PI;
-      change({ yaw: normalizeYaw(current.action.yaw + angle - startAngle) });
+      const yaw = normalizeYaw(current.action.yaw + angle - startAngle);
+      change({ yaw: event.shiftKey ? normalizeYaw(Math.round(yaw / 45) * 45) : yaw });
     }
   };
   const onPointerUp = (event: PointerEvent<HTMLDivElement>) => {
@@ -378,11 +417,11 @@ export function ActionForm({ map, layout, track, action, update, requestPick }: 
       {fields.slice(1).map(renderField)}
       {action.type === "move" && !rotating && <div className={styles.pickRow}>
         <span data-testid="target-coords">移動先 X {fmt(action.x)} / Y {fmt(action.y)} mm</span>
-        <span className={styles.hint}>プレビューの「移動後」をドラッグして変更</span>
+        <span className={styles.hint}>「移動後」をドラッグして変更。Shiftで水平・垂直に固定</span>
       </div>}
       {action.type === "show" && track.kind === "display" && <div className={styles.pickRow}>
         <span data-testid="target-coords">表示位置 X {fmt(action.x)} / Y {fmt(action.y)} mm</span>
-        <span className={styles.hint}>プレビューのマーカーをドラッグして変更</span>
+        <span className={styles.hint}>表示をドラッグして移動、角をドラッグしてサイズを変更</span>
       </div>}
       {action.type === "event-start" && <div className={styles.pickRow}>
         <span data-testid="target-room">対象の領域: {roomName ?? "未選択"}</span>
@@ -402,7 +441,7 @@ export function ActionForm({ map, layout, track, action, update, requestPick }: 
       }}>
       <PreviewPane layout={layout} overlay={(scale) => <ActionOverlay map={map} track={track} action={action} preview={preview} scale={scale} />}
         drawing={action.type === "move" || (track.kind === "display" && action.type === "show")}
-        note={`${previewNote(map, track, action, preview)}${rotating ? " 丸いハンドルをドラッグして向きを変更します。" : ""}`}
+        note={`${previewNote(map, track, action, preview)}${rotating ? " 丸いハンドルをドラッグして向きを変更。Shiftで45°刻みに吸着します。" : ""}`}
         problem={preview?.geometryProblem} onPick={onDirectMapPick} />
     </div>
   </div>;

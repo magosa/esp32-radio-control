@@ -1,11 +1,12 @@
 import type { Edge } from "./grid";
 import type { SceneNavigation } from "./navigation";
 import type { EditGridMm } from "./units";
+import type { ExpressionId } from "../fleet/protocol";
 
 export const SCENE_SCHEMA = "fleet-scene/v1";
 
-export type TrackKind = "robot" | "human" | "room" | "display" | "door";
-export type ActionType = "move" | "wait" | "show" | "hide" | "event-start" | "event-end" | "unlock" | "door-open";
+export type TrackKind = "robot" | "human" | "room" | "display" | "door" | "event";
+export type ActionType = "move" | "wait" | "show" | "hide" | "event-start" | "event-end" | "unlock" | "door-open" | "event-display";
 export type CoordinateMode = "grid" | "free";
 export type RoomState = "meeting" | "fire" | "outage";
 export type DisplayTemplate = "label" | "card" | "sign";
@@ -27,6 +28,7 @@ export interface Room {
   cells: number[];
   appearance?: RoomAppearance;
   entranceEdge?: Edge;
+  label?: { x: number; y: number; fontSize: number };
 }
 
 export interface Segment {
@@ -128,9 +130,21 @@ export interface Action {
   rotationSeconds?: number;
   facingFor?: string;
   displayTemplate?: DisplayTemplate;
+  displayWidth?: number;
+  displayHeight?: number;
   hatchStyle?: HatchStyle;
   hatchColor?: string;
   doorId?: string;
+  eventKind?: "fire" | "dirt";
+  eventWidth?: number;
+  eventHeight?: number;
+}
+
+export interface ExpressionCue {
+  id: string;
+  expression: ExpressionId;
+  position: number;
+  runSeconds: number;
 }
 
 export interface Track {
@@ -148,6 +162,7 @@ export interface Track {
   count?: number;
   roomId?: string;
   doorId?: string;
+  expressions?: ExpressionCue[];
 }
 
 export interface SceneMap {

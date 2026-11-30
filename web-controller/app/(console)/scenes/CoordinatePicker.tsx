@@ -2,14 +2,15 @@
 
 import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
 import { AlertTriangle, X } from "lucide-react";
-import { HumanFigure, MapLabel } from "@/components/mapLayers";
+import { DisplayResizeHandles, HumanFigure, MapLabel } from "@/components/mapLayers";
 import { DISPLAY_TEMPLATE_OPTIONS } from "@/scene/actionEdit";
 import { normalizeYaw180, pickPoint, pickProblem, pickRoom } from "@/scene/coordinatePick";
 import { shortcutAction } from "@/scene/editorShortcuts";
 import { roomAnchor } from "@/scene/floorPlan";
 import { MAX_SECONDS } from "@/scene/model";
 import { samplePlan } from "@/scene/timedPlan";
-import { ROBOT_SIDE_MM, VIEW_HEIGHT, cellPath, clientToMm, headingArrow, isTap, svgAngle, svgY, type Matrix, type Point } from "@/scene/mapView";
+import { ROBOT_SIDE_MM, cellPath, clientToMm, displayLayout, headingArrow, isTap, resizeDisplayBox, svgAngle, svgY, textMm,
+  type DisplayCorner, type DisplaySize, type Matrix, type Point } from "@/scene/mapView";
 import type { DisplayTemplate, SceneMap, TrackKind } from "@/scene/types";
 import { HUMAN_RADIUS_MM } from "@/scene/units";
 import consoleStyles from "../console.module.css";
@@ -27,6 +28,9 @@ export interface CoordinatePickerProps {
 interface Spot extends Point {
   roomId: string;
 }
+
+type PickerTarget = { kind: "position"; offset: Point; size?: DisplaySize } |
+  { kind: "resize"; anchor: Point; corner: DisplayCorner; offset: Point };
 
 const MARKER_MM = 26;
 const MARKER_HIT_MM = 30;
@@ -58,8 +62,12 @@ interface MarkerProps {
 function Marker({ spot, mode, kind, color, yaw, invalid, dragging, display, scale, count }: MarkerProps) {
   const arrow = headingArrow(Number.isFinite(yaw) ? yaw : 0, ARROW_TIP_MM, ARROW_HEAD_MM);
   const half = ROBOT_SIDE_MM / 2;
+  const size = display?.displayWidth !== undefined && display.displayHeight !== undefined
+    ? { width: display.displayWidth, height: display.displayHeight } : undefined;
+  const box = display ? displayLayout(display.text, textMm(14, scale), spot, size) : null;
   return <g transform={`translate(${spot.x} ${svgY(spot.y)})`} className={mode === "room" ? undefined : styles.marker}
-    data-testid="picker-marker" data-invalid={invalid ? "true" : "false"} data-dragging={dragging}>
+    data-testid="picker-marker" data-invalid={invalid ? "true" : "false"} data-dragging={dragging}
+    data-box-x={box?.x} data-box-y={box?.y} data-box-width={box?.width} data-box-height={box?.height}>
     {mode !== "room" && <circle r={Math.max(MARKER_HIT_MM, kind === "human" ? HUMAN_RADIUS_MM : ROBOT_SIDE_MM / 2)}
       fill="transparent" />}
     {dragging && <circle r={MARKER_HIT_MM + 6} className={styles.ring} />}
@@ -70,7 +78,11 @@ function Marker({ spot, mode, kind, color, yaw, invalid, dragging, display, scal
         transform={`rotate(${svgAngle(Number.isFinite(yaw) ? yaw : 0)})`} fill={color} className={styles.body} />)}
     {mode === "initial" && kind !== "human" && Number.isFinite(yaw) && <path className={styles.arrow}
       d={`M0 0L${arrow.tip.x} ${arrow.tip.y}M${arrow.barbs[0].x} ${arrow.barbs[0].y}L${arrow.tip.x} ${arrow.tip.y}L${arrow.barbs[1].x} ${arrow.barbs[1].y}`} />}
-    {display && <MapLabel x={0} y={VIEW_HEIGHT} text={display.text} template={display.displayTemplate} color={color} scale={scale} />}
+    {display && box && <g transform={`translate(${-spot.x} ${-svgY(spot.y)})`}>
+      <MapLabel x={spot.x} y={spot.y} text={display.text} template={display.displayTemplate} color={color} scale={scale}
+        width={size?.width} height={size?.height} />
+      <DisplayResizeHandles box={box} scale={scale} />
+    </g>}
     {mode !== "initial" && !display && <circle r={14} className={styles.dot} />}
     {kind !== "human" && !display && <path d={`M${-MARKER_MM} 0H${MARKER_MM}M0 ${-MARKER_MM}V${MARKER_MM}`} className={styles.cross} />}
     {invalid && <>
@@ -91,7 +103,10 @@ function Picker({ request, map, onClose }: CoordinatePickerProps) {
   const { mode, kind } = request;
   const origin = useRef<Point>({ x: finite(request.value.x), y: finite(request.value.y) }).current;
   const down = useRef<Point | null>(null);
-  const drag = useRef<{ pointerId: number; from: Spot; offset: Point } | null>(null);
+  const drag = useRef<{
+    pointerId: number; from: Spot; fromSize: DisplaySize | undefined;
+    target: PickerTarget;
+  } | null>(null);
 
   // Exclude the edited row so its marker is not drawn or checked against itself.
   const checked = useMemo(() => ({
@@ -108,6 +123,9 @@ function Picker({ request, map, onClose }: CoordinatePickerProps) {
   const [roomHint, setRoomHint] = useState("");
   const [displayText, setDisplayText] = useState(request.display?.text ?? "");
   const [displayTemplate, setDisplayTemplate] = useState<DisplayTemplate>(request.display?.displayTemplate ?? "label");
+  const [displaySize, setDisplaySize] = useState<DisplaySize | undefined>(() =>
+    request.display?.displayWidth !== undefined && request.display.displayHeight !== undefined
+      ? { width: request.display.displayWidth, height: request.display.displayHeight } : undefined);
   const [applyError, setApplyError] = useState<{ key: string; text: string } | null>(null);
 
   useEffect(() => {
@@ -138,7 +156,8 @@ function Picker({ request, map, onClose }: CoordinatePickerProps) {
   const output: PickValue = mode === "room"
     ? { x: anchor.x, y: anchor.y, roomId, ...(request.value.coordinateMode ? { coordinateMode: request.value.coordinateMode } : {}) }
     : { x: spot.x, y: spot.y, roomId: spot.roomId, coordinateMode: "free",
-      ...(request.display ? { display: { text: displayText, displayTemplate } } : {}),
+      ...(request.display ? { display: { text: displayText, displayTemplate,
+        ...(displaySize ? { displayWidth: displaySize.width, displayHeight: displaySize.height } : {}) } } : {}),
       ...(human ? { count } : {}),
       ...(mode === "initial" ? { appearAt } : {}),
       ...(mode === "initial" && yaw !== undefined && Number.isFinite(yaw) ? { yaw: normalizeYaw180(yaw) } : {}) };
@@ -159,11 +178,29 @@ function Picker({ request, map, onClose }: CoordinatePickerProps) {
       down.current = target.closest("svg") ? { x: event.clientX, y: event.clientY } : null;
       return;
     }
-    if (drag.current || !target.closest('[data-testid="picker-marker"]')) return;
+    const marker = target.closest('[data-testid="picker-marker"]');
+    if (drag.current || !marker) return;
     const at = locate(event.clientX, event.clientY);
     if (!at) return;
+    const box = request.display ? {
+      x: Number(marker.getAttribute("data-box-x")), y: Number(marker.getAttribute("data-box-y")),
+      width: Number(marker.getAttribute("data-box-width")), height: Number(marker.getAttribute("data-box-height")),
+    } : null;
+    const handle = target.closest("[data-resize-x]");
+    let placement: PickerTarget;
+    if (handle && box) {
+      const x: -1 | 1 = Number(handle.getAttribute("data-resize-x")) === 1 ? 1 : -1;
+      const y: -1 | 1 = Number(handle.getAttribute("data-resize-y")) === 1 ? 1 : -1;
+      const corner: DisplayCorner = { x, y };
+      placement = { kind: "resize", corner, anchor: { x: box.x - x * box.width / 2, y: box.y - y * box.height / 2 },
+        offset: { x: at.x - box.x - x * box.width / 2, y: at.y - box.y - y * box.height / 2 } };
+    } else {
+      const center = box ?? spot;
+      placement = { kind: "position", offset: { x: at.x - center.x, y: at.y - center.y },
+        ...(box ? { size: { width: box.width, height: box.height } } : {}) };
+    }
     event.preventDefault();
-    drag.current = { pointerId: event.pointerId, from: spot, offset: { x: at.x - spot.x, y: at.y - spot.y } };
+    drag.current = { pointerId: event.pointerId, from: spot, fromSize: displaySize, target: placement };
     event.currentTarget.setPointerCapture(event.pointerId);
     setDragging(true);
   };
@@ -171,7 +208,20 @@ function Picker({ request, map, onClose }: CoordinatePickerProps) {
     const current = drag.current;
     if (!current || current.pointerId !== event.pointerId) return;
     const at = locate(event.clientX, event.clientY);
-    if (at) setSpot(pickPoint(checked, { x: at.x - current.offset.x, y: at.y - current.offset.y }, "free"));
+    if (!at) return;
+    const target = current.target;
+    if (target.kind === "resize") {
+      const box = resizeDisplayBox(target.anchor, target.corner, { x: at.x - target.offset.x, y: at.y - target.offset.y });
+      setSpot(pickPoint(checked, box, "free"));
+      setDisplaySize({ width: box.width, height: box.height });
+    } else {
+      const point = { x: at.x - target.offset.x, y: at.y - target.offset.y };
+      if (target.size) {
+        const box = displayLayout(displayText, 14, point, target.size);
+        setSpot(pickPoint(checked, box, "free"));
+        setDisplaySize(target.size);
+      } else setSpot(pickPoint(checked, point, "free"));
+    }
   };
   const onPointerUp = (event: PointerEvent<HTMLDivElement>) => {
     if (drag.current?.pointerId === event.pointerId) {
@@ -190,7 +240,7 @@ function Picker({ request, map, onClose }: CoordinatePickerProps) {
     if (hit) { setRoomId(hit.roomId); setRoomHint(""); } else setRoomHint(ROOM_HINT);
   };
   const cancelDrag = () => {
-    if (drag.current) setSpot(drag.current.from);
+    if (drag.current) { setSpot(drag.current.from); setDisplaySize(drag.current.fromSize); }
     drag.current = null;
     down.current = null;
     setDragging(false);
@@ -211,7 +261,18 @@ function Picker({ request, map, onClose }: CoordinatePickerProps) {
 
   const apply = () => {
     if (blocked || dragging) return;
-    const result = request.onSelect(output);
+    let selected = output;
+    if (output.display) {
+      const marker = canvas.current?.querySelector('[data-testid="picker-marker"]');
+      if (!marker) { setApplyError({ key: outputKey, text: "表示位置を取得できませんでした。" }); return; }
+      const box = {
+        x: Number(marker.getAttribute("data-box-x")), y: Number(marker.getAttribute("data-box-y")),
+        width: Number(marker.getAttribute("data-box-width")), height: Number(marker.getAttribute("data-box-height")),
+      };
+      selected = { ...output, ...pickPoint(checked, box, "free"),
+        display: { ...output.display, displayWidth: box.width, displayHeight: box.height } };
+    }
+    const result = request.onSelect(selected);
     if (typeof result === "string") setApplyError({ key: outputKey, text: result || "適用できませんでした。" });
     else onClose();
   };
@@ -270,7 +331,7 @@ function Picker({ request, map, onClose }: CoordinatePickerProps) {
       <p role="status" className={styles.status}>{status}</p>
       {notice && <p className={styles.problem}><AlertTriangle aria-hidden="true" />{notice}</p>}
     </div>
-    <p className={styles.hint}>{request.help ?? DEFAULT_HELP[mode]}</p>
+    <p className={styles.hint}>{request.display ? "表示をドラッグして移動し、角をドラッグしてサイズを変更します。" : request.help ?? DEFAULT_HELP[mode]}</p>
     <p className={styles.hint}>ドラッグ中は保存されません。「適用」で位置を確定し、元の画面に戻ります。</p>
     {shownError && <p role="alert" className={styles.error}>{shownError}</p>}
     <div className={styles.actions}>

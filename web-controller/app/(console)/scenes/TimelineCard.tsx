@@ -1,6 +1,6 @@
 "use client";
 
-import { Bot, DoorOpen, Expand, Maximize2, Minimize2, Monitor, RotateCw, User } from "lucide-react";
+import { Bot, DoorOpen, Expand, Flame, Maximize2, Minimize2, Monitor, RotateCw, User } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent, type KeyboardEvent, type PointerEvent as ReactPointerEvent } from "react";
 import { createPortal } from "react-dom";
 import { addFacingTurns, type ActionState } from "@/scene/timedPlan";
@@ -36,7 +36,7 @@ export interface TimelineCardProps extends EditorShared {
 const LABEL_W = 192;
 const LANE_TAIL_PX = 160;
 const TAP_MS = 400;
-const ICONS = { robot: Bot, human: User, room: DoorOpen, display: Monitor, door: DoorOpen } as const;
+const ICONS = { robot: Bot, human: User, room: DoorOpen, display: Monitor, door: DoorOpen, event: Flame } as const;
 const LOCKED = "この行はロックされています。";
 const KEY_HINT = "バーはドラッグで移動、右端の取っ手で長さを変更。Shift で他のバーの端に吸着。Ctrl/⌘ で追加選択、Shift で行内を範囲選択。行名やレーンをダブルクリックでシーケンス一括設定。右クリックで行の操作。";
 
@@ -292,6 +292,20 @@ export function TimelineCard(props: TimelineCardProps) {
   }, [run]);
 
   const onAddTrack = (kind: TrackKind, overrideRoomId?: string, doorId?: string) => {
+    if (kind === "event" && overrideRoomId) {
+      props.requestAction({ trackId: overrideRoomId, actionId: null, type: "event-display" });
+      return;
+    }
+    if (kind === "event") {
+      try {
+        const added = addTrack(map, kind);
+        const draftTrack = added.map.tracks.find((track) => track.id === added.trackId)!;
+        props.requestAction({ trackId: draftTrack.id, actionId: null, type: "event-display", draftTrack });
+      } catch (error) {
+        setMessage(error instanceof Error ? error.message : String(error));
+      }
+      return;
+    }
     let created = "";
     let addedMap = map;
     const roomId = kind === "room" ? (overrideRoomId ?? (selection.roomId || undefined)) : undefined;
@@ -342,6 +356,8 @@ export function TimelineCard(props: TimelineCardProps) {
               const added = addActionToTrack(current, created, "show", {
                 x: value.x, y: value.y, roomId: value.roomId ?? "", coordinateMode: "free",
                 text: display.text, displayTemplate: display.displayTemplate,
+                ...(display.displayWidth !== undefined && display.displayHeight !== undefined
+                  ? { displayWidth: display.displayWidth, displayHeight: display.displayHeight } : {}),
               });
               actionId = added.actionId;
               return added.map;

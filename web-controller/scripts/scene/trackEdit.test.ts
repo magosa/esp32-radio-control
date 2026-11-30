@@ -439,6 +439,7 @@ test("addActionToTrack allows only the types of each row kind and rejects overla
     robot: ["move", "show", "hide", "wait"], human: ["move", "show", "hide", "wait"],
     room: ["event-start", "event-end", "unlock", "wait"], display: ["show", "hide", "wait"],
     door: ["door-open"],
+    event: ["event-display"],
   };
   const all: ActionType[] = ["move", "wait", "show", "hide", "event-start", "event-end", "unlock", "door-open"];
   const { map, trackIds } = build("robot", "human", "room", "display");

@@ -12,10 +12,11 @@ const ACTION_TYPES: Record<TrackKind, readonly ActionType[]> = {
   room: ["event-start", "event-end", "unlock", "wait"],
   display: ["show", "hide", "wait"],
   door: ["door-open"],
+  event: ["event-display"],
 };
 const ACTION_NAMES: Record<ActionType, string> = {
   move: "移動", wait: "待機", show: "表示", hide: "表示を消去",
-  "event-start": "イベント発生", "event-end": "イベント終了", unlock: "ドア解錠", "door-open": "開閉指示",
+  "event-start": "イベント発生", "event-end": "イベント終了", unlock: "ドア解錠", "door-open": "開閉指示", "event-display": "イベント表示",
 };
 const TEMPLATE_LABELS: Record<DisplayTemplate, string> = { label: "テキスト", card: "案内カード", sign: "サイン / ピル" };
 export const DISPLAY_TEMPLATE_OPTIONS = DISPLAY_TEMPLATES.map((value) => ({ value, label: TEMPLATE_LABELS[value] }));
@@ -114,10 +115,12 @@ export function setMotion(action: Action, motion: "linear" | "rotate"): Action {
     delete next.motion;
     delete next.rotationSeconds;
     delete next.facingFor;
+    if (next.yaw === -180) next.yaw = 180;
     return next;
   }
   const seconds = Math.max(MIN_TIMED_SECONDS, next.runSeconds);
-  return Object.assign(next, { motion: "rotate" as const, runSeconds: seconds, rotationSeconds: seconds, yaw: normalizeYaw(next.yaw) });
+  return Object.assign(next, { motion: "rotate" as const, runSeconds: seconds, rotationSeconds: seconds,
+    yaw: next.yaw === -180 ? -180 : normalizeYaw(next.yaw) });
 }
 
 const seconds = (label: string, min: number): FieldSpec => ({ key: "runSeconds", label, kind: "number", min, max: MAX_SECONDS, step: "any" });
@@ -226,12 +229,20 @@ function problem(map: SceneMap, trackId: string, action: Action): void {
     : `秒数は${min}〜${MAX_SECONDS}秒にしてください。`);
   if (!inRange(action.x, 0, AREA_WIDTH_MM)) fail(`X座標は0〜${AREA_WIDTH_MM}mmにしてください。`);
   if (!inRange(action.y, 0, AREA_HEIGHT_MM)) fail(`Y座標は0〜${AREA_HEIGHT_MM}mmにしてください。`);
-  if (!(typeof action.yaw === "number" && Number.isFinite(action.yaw) && action.yaw > -180 && action.yaw <= 180)) fail("角度は-180°より大きく180°以下にしてください。");
+  const rotation = action.type === "move" && action.motion === "rotate";
+  if (!(typeof action.yaw === "number" && Number.isFinite(action.yaw) && (rotation ? action.yaw >= -180 : action.yaw > -180) && action.yaw <= 180)) {
+    fail(rotation ? "回転後の角度は-180〜180°にしてください。" : "角度は-180°より大きく180°以下にしてください。");
+  }
   if (action.roomId !== "" && !map.rooms.some((room) => room.id === action.roomId)) fail("指定した部屋がありません。");
   if (typeof action.text !== "string" || action.text.length > (action.type === "show" || action.type === "event-start" ? MAX_TEXT : 4000)) {
     fail(`表示する言葉は${MAX_TEXT}文字以内にしてください。`);
   }
   if (action.displayTemplate !== undefined && !DISPLAY_TEMPLATES.includes(action.displayTemplate)) fail("表示テンプレートが不正です。");
+  if (action.displayWidth !== undefined || action.displayHeight !== undefined) {
+    if (action.type !== "show" || !inRange(action.displayWidth, 1, AREA_WIDTH_MM) || !inRange(action.displayHeight, 1, AREA_HEIGHT_MM)) {
+      fail("表示の幅・高さが不正です。");
+    }
+  }
   if (action.type === "event-start" && !STATES.includes(action.state)) fail("イベントの種類が不正です。");
   if (action.hatchStyle !== undefined && !HATCH_STYLES.includes(action.hatchStyle)) fail("模様の種類が不正です。");
   if (action.hatchColor !== undefined && !/^#[0-9a-f]{6}$/i.test(action.hatchColor)) fail("色は#RRGGBBの形式にしてください。");

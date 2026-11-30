@@ -40,6 +40,8 @@
 .canvas { min-width: 0; min-height: 0; display: flex; }
 .canvas[data-tool="select"] { cursor: default; }
 .canvas:not([data-tool="select"]) { cursor: crosshair; }
+.canvas[data-tool="room"] [data-room-label-id], .canvas[data-tool="corridor"] [data-room-label-id],
+.canvas[data-tool="select"] [data-room-label-id], .canvas[data-tool="label"] [data-room-label-id] { cursor: move; }
 .overlay { pointer-events: none; }
 .selection { fill: rgba(37, 99, 235, 0.16); stroke: #1d4ed8; stroke-width: 2; }
 .preview { fill: rgba(217, 119, 6, 0.4); stroke: #b45309; stroke-width: 1; }

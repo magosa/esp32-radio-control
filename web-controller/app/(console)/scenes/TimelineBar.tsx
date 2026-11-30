@@ -15,7 +15,7 @@ export function statusText(status: BarStatus, type: Action["type"]): string {
 }
 
 export const kindText = (action: Pick<Action, "type" | "motion">): string =>
-  action.type === "move" && action.motion === "rotate" ? "向き変更" : actionTypeLabel(action.type);
+  action.type === "move" && action.motion === "rotate" ? "回転" : actionTypeLabel(action.type);
 
 // One character per state for bars too narrow for the full word; the dashed frame still marks blocked bars.
 const SHORT_STATE: Record<BarStatus, string> = { blocked: "不", waiting: "待", running: "実", complete: "済", failed: "失" };
@@ -44,7 +44,8 @@ function TimelineBarView(props: TimelineBarProps) {
   const box = barBox({ position, runSeconds }, px);
   const end = position + runSeconds;
   const state = statusText(status, action.type);
-  const label = `${action.name}、${kindText(action)}、${position.toFixed(1)}〜${end.toFixed(1)}秒、${state}`;
+  const name = action.type === "move" && action.motion === "rotate" && action.name === "移動" ? "回転" : action.name;
+  const label = `${name}、${kindText(action)}、${position.toFixed(1)}〜${end.toFixed(1)}秒、${state}`;
 
   const onKeyDown = (event: KeyboardEvent<HTMLElement>) => {
     if (event.key === "Enter") { event.preventDefault(); props.onOpen(trackId, action.id); }
@@ -65,7 +66,7 @@ function TimelineBarView(props: TimelineBarProps) {
       onPointerDown={(event) => props.onBarPointerDown(event, trackId, action.id)}
       onDoubleClick={() => props.onOpen(trackId, action.id)}
       onKeyDown={onKeyDown}>
-      <strong>{action.name}</strong>
+      <strong>{name}</strong>
       <small>{kindText(action)} · {position.toFixed(1)}〜{end.toFixed(1)}秒</small>
       <span className={styles.meta}>
         <span data-part="length">{runSeconds.toFixed(1)}s</span>
@@ -74,7 +75,7 @@ function TimelineBarView(props: TimelineBarProps) {
       </span>
     </div>
     <div className={styles.handle} role="slider" tabIndex={0} aria-orientation="horizontal"
-      aria-label={`${action.name} の長さ`} aria-valuemin={MIN_RESIZE_S} aria-valuemax={MAX_RUN_S}
+      aria-label={`${name} の長さ`} aria-valuemin={MIN_RESIZE_S} aria-valuemax={MAX_RUN_S}
       aria-valuenow={Number(runSeconds.toFixed(2))} aria-valuetext={`${formatTime(runSeconds)}（${runSeconds.toFixed(1)}秒）`}
       data-action-id={action.id}
       onPointerDown={(event) => props.onHandlePointerDown(event, trackId, action.id)}

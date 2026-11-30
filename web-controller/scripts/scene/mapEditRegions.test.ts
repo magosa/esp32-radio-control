@@ -1,9 +1,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { cellIndex } from "../../scene/grid";
+import { createProject, newAction, newTrack, validateProject } from "../../scene/model";
 import {
   MAX_ROOMS, REGION_COLORS, addRegion, commitElevator, dropInvalidFixtures, eraseCells, paintCells,
-  removeRegionChecked, setRoomProps,
+  prepareEraseCells, removeRegionChecked, setRoomProps,
 } from "../../scene/mapEditRegions";
 import type { Room, SceneMap, Track } from "../../scene/types";
 
@@ -149,12 +150,67 @@ test("eraseCells erases across rooms", () => {
   assert.deepEqual(r.rooms[1].cells, [10, 12]);
 });
 
-test("eraseCells refuses to empty a room and changes nothing", () => {
+test("eraseCells removes whole unreferenced regions", () => {
   const m = map(room("a", [1, 2, 3]), room("b", [10]));
-  const msg = "「b」の最後のセルは消せません。参照保護のため領域を維持します。";
-  pure(m, (x) => assert.throws(() => eraseCells(x, [2, 10]), { message: msg }));
-  assert.deepEqual(m.rooms[0].cells, [1, 2, 3]);
-  assert.deepEqual(m.rooms[1].cells, [10]);
+  const result = pure(m, (x) => eraseCells(x, [2, 10]));
+  assert.deepEqual(result.rooms.map((item) => item.cells), [[1, 3]]);
+  const remaining = prepareEraseCells(result, [1, 3]);
+  assert.deepEqual(remaining.map.rooms, []);
+  assert.match(remaining.confirmation ?? "", /壁 8件/);
+});
+
+test("erase confirmation describes and removes dependencies without changing unrelated actions", () => {
+  const m = map(room("a", [1, 2]), room("b", [10]));
+  m.floorPlan!.furniture.push({ id: "f", roomId: "a", cell: 1, type: "desk", rotation: 0 });
+  m.floorPlan!.doors.push({ id: "d", roomId: "a", cell: 1, edge: "left" });
+  const event = { ...action("a"), id: "event", type: "event-start" as const, targetId: "ev" };
+  m.tracks = [
+    track({ id: "room-track", kind: "room", roomId: "a", actions: [event] }),
+    track({ id: "other", initial: { x: 0, y: 0, yaw: 0, roomId: "a" }, actions: [
+      { ...action("a"), id: "move" }, { ...action("b"), id: "end", type: "event-end", targetId: "ev" },
+    ] }),
+  ];
+  assert.throws(() => eraseCells(m, [1, 2]), /確認が必要/);
+  const result = pure(m, (x) => prepareEraseCells(x, [1, 2]));
+  assert.match(result.confirmation ?? "", /動作 2件、扉 1件・家具 1件/);
+  assert.deepEqual(result.map.rooms.map((item) => item.id), ["b"]);
+  assert.deepEqual(result.map.tracks.map((item) => item.id), ["other"]);
+  assert.equal(result.map.tracks[0].initial?.roomId, "");
+  assert.deepEqual(result.map.tracks[0].actions.map((item) => [item.id, item.roomId]), [["move", ""]]);
+  assert.deepEqual(result.map.floorPlan!.doors, []);
+  assert.deepEqual(result.map.floorPlan!.furniture, []);
+  m.tracks[1].locked = true;
+  assert.throws(() => prepareEraseCells(m, [1, 2]), /固定を解除/);
+});
+
+test("erasing a region warns about robot positions even without a room reference", () => {
+  const m = map(room("a", [1, 2]));
+  m.tracks = [track({ kind: "robot", initial: { x: 30, y: 10, yaw: 0, roomId: "" },
+    actions: [{ ...action(""), x: 50, y: 10 }] })];
+  const result = prepareEraseCells(m, [1, 2]);
+  assert.match(result.confirmation ?? "", /初期位置・移動先 2件/);
+  assert.deepEqual(result.map.tracks, m.tracks);
+});
+
+test("confirmed erase removes equipment tracks and leaves a valid project", () => {
+  let id = 0;
+  const makeId = () => `erase-${++id}`;
+  const project = createProject("p", makeId), m = project.maps[0];
+  m.rooms = [room("a", [1, 2])];
+  m.floorPlan = { doors: [{ id: "d", roomId: "a", cell: 1, edge: "left" }], furniture: [], walls: [] };
+  const owner = newTrack(m, "room", makeId);
+  m.tracks.push(owner);
+  owner.actions.push(newAction(m, owner, "event-start", makeId));
+  const door = newTrack(m, "door", makeId);
+  m.tracks.push(door);
+  door.actions.push(newAction(m, door, "door-open", makeId));
+  validateProject(project);
+  const result = prepareEraseCells(m, [1, 2]);
+  assert.match(result.confirmation ?? "", /行 2件・動作 2件、扉 1件/);
+  project.maps[0] = result.map;
+  assert.deepEqual(result.map.rooms, []);
+  assert.deepEqual(result.map.tracks, []);
+  assert.doesNotThrow(() => validateProject(project));
 });
 
 test("eraseCells ignores cells in no room and allows empty rooms", () => {

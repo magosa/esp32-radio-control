@@ -1,6 +1,7 @@
 "use client";
 
 import { mergedDoors } from "@/scene/equipment";
+import { roomLabelsVisible } from "@/scene/floorPlan";
 import { FLOOR_MATERIALS, ROOM_KINDS } from "@/scene/mapColors";
 import type { MapEditSession, Rotation } from "@/scene/mapEditSession";
 import { REGION_COLORS } from "@/scene/mapEditRegions";
@@ -43,12 +44,15 @@ export function MapEditorSidebar({ session }: { session: MapEditSession }) {
         onCommit={(name) => session.setRoomProps({ name })} />
       <SelectField label="種類" value={room?.kind ?? "room"} disabled={!room}
         options={ROOM_KINDS.map((value) => ({ value, label: KIND_LABELS[value] }))} onChange={(kind) => session.setRoomProps({ kind })} />
+      {room?.kind === "room" && <SelectField label="部屋の表示" value={room.appearance === "elevator" ? "elevator" : "standard"}
+        options={[{ value: "standard", label: "通常" }, { value: "elevator", label: "エレベーター" }]}
+        onChange={(appearance) => session.setRoomProps({ appearance })} />}
       <SelectField label="床材" value={room?.material ?? "concrete"} disabled={!room}
         options={FLOOR_MATERIALS.map((value) => ({ value, label: MATERIAL_LABELS[value] }))}
         onChange={(material) => session.setRoomProps({ material })} />
       <ColorField label="アクセント色" value={room?.color ?? REGION_COLORS[0]} disabled={!room}
         onCommit={(color) => session.setRoomProps({ color })} />
-      <ToggleButton pressed={plan?.showRoomLabels === true} onClick={() => session.setRoomLabels(plan?.showRoomLabels !== true)}>部屋名を表示</ToggleButton>
+      <ToggleButton pressed={roomLabelsVisible(map)} onClick={() => session.setRoomLabels(!roomLabelsVisible(map))}>部屋名を表示</ToggleButton>
     </section>
     <section className={styles.panel} aria-labelledby="me-item-title">
       <h3 id="me-item-title">選択中の配置物</h3>

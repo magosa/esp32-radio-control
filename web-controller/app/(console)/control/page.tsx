@@ -8,19 +8,10 @@ import {
 } from "lucide-react";
 import { useFleetSocket, type VehicleImage } from "@/hooks/useFleetSocket";
 import type { DriveCommand, ExpressionId, DisplayLayoutMode, VehicleState, VehicleTelemetry } from "@/fleet/protocol";
+import { EXPRESSIONS } from "@/fleet/expressions";
 import { isRunActive } from "@/scene/runTypes";
 import styles from "../console.module.css";
 
-const EXPRESSIONS: { label: string; id: ExpressionId }[] = [
-  { label: "通常", id: "neutral" }, { label: "嬉しい", id: "happy" },
-  { label: "楽しい", id: "fun" }, { label: "笑う", id: "laugh" },
-  { label: "驚き", id: "surprised" }, { label: "好奇心", id: "curious" },
-  { label: "考え中", id: "thinking" }, { label: "ウインク", id: "wink" },
-  { label: "悲しい", id: "worried" }, { label: "怒り", id: "angry" },
-  { label: "眠い", id: "sleepy" }, { label: "大好き", id: "love" },
-  { label: "ショック", id: "shocked" }, { label: "ギブアップ", id: "giveup" },
-  { label: "照れる", id: "shy" }, { label: "余裕", id: "composed" },
-];
 
 // テレメトリのPWM(0-255)を、前進回転を正・逆回転を負とする符号付き表示に変換する。
 // 右旋回(c)は右モーター逆回転、左旋回(d)は左モーター逆回転(esp32_rc_car.inoのapplyMotorControlと同期)。

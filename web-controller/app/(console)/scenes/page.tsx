@@ -9,6 +9,7 @@ import consoleStyles from "../console.module.css";
 import { ActionDialog } from "./ActionDialog";
 import { CoordinatePicker } from "./CoordinatePicker";
 import { ExhibitControls } from "./ExhibitControls";
+import { EventDialog } from "./EventDialog";
 import { LibraryPanel } from "./LibraryPanel";
 import { MapEditorDialog } from "./MapEditorDialog";
 import { MapStage } from "./MapStage";
@@ -155,10 +156,14 @@ function Editor({ scene, project, map, mapId }: {
     <StatusBar notice={notice} map={map} saveState={scene.saveState} locked={scene.locked} />
     <MapEditorDialog map={map} open={mapEditing} onClose={() => setMapEditing(false)}
       onApply={(next) => edit(() => next, "マップの編集")} />
-    {actionRequest && actionTrack && sequenceRequested && (
+    {actionRequest && actionTrack?.kind === "event" && (
+      <EventDialog key={`${actionTrack.id}-${actionRequest.actionId ?? "new"}`} request={actionRequest} map={map}
+        track={actionTrack} edit={edit} onClose={() => setActionRequest(null)} />
+    )}
+    {actionRequest && actionTrack && actionTrack.kind !== "event" && sequenceRequested && (
       <SequenceDialog request={actionRequest} map={map} edit={edit} requestPick={setPickRequest} onClose={() => setActionRequest(null)} />
     )}
-    {actionRequest && actionTrack && !sequenceRequested && (
+    {actionRequest && actionTrack && actionTrack.kind !== "event" && !sequenceRequested && (
       <ActionDialog request={actionRequest} map={map} edit={edit} requestPick={setPickRequest} onClose={() => setActionRequest(null)} />
     )}
     {pickRequest && <CoordinatePicker request={pickRequest} map={map} onClose={() => setPickRequest(null)} />}

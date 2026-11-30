@@ -91,6 +91,24 @@ test("a 120mm corridor admits its centerline and a 100mm corridor does not", () 
   assert.match(pathProblem(narrow, { x: 200, y: 250 }, { x: 600, y: 250 }), /壁/);
 });
 
+test("adjoining corridors connect without losing walls or narrow-passage reservations", () => {
+  const m = map(region("left", rect(5, 10, 10, 8), "corridor"), region("right", rect(15, 10, 10, 8), "corridor"));
+  const from = { x: 200, y: 280 }, to = { x: 400, y: 280 };
+  let s = createSafety(m);
+  assert.equal(pathProblem(s, from, to), "");
+  assert.equal(s.cellZones.get(cellIndex(10, 13)), s.cellZones.get(cellIndex(20, 13)));
+  fp(m).walls = [{ id: "wall", roomId: "left", x1: 300, y1: 200, x2: 300, y2: 360 }];
+  s = createSafety(m);
+  assert.match(pathProblem(s, from, to), /壁/);
+  assert.notEqual(s.cellZones.get(cellIndex(10, 13)), s.cellZones.get(cellIndex(20, 13)));
+  const gap = map(region("left", rect(5, 10, 10, 8), "corridor"), region("right", rect(16, 10, 9, 8), "corridor"));
+  assert.match(pathProblem(createSafety(gap), from, to), /壁|通行/);
+  const vertical = map(region("bottom", rect(10, 5, 8, 10), "corridor"), region("top", rect(10, 15, 8, 10), "corridor"));
+  assert.equal(pathProblem(createSafety(vertical), { x: 280, y: 200 }, { x: 280, y: 400 }), "");
+  const room = map(region("left", rect(5, 10, 10, 8), "room"), region("right", rect(15, 10, 10, 8), "corridor"));
+  assert.match(pathProblem(createSafety(room), from, to), /壁/);
+});
+
 test("independent corridor barriers stop unsafe paths and wide door openings permit passage", () => {
   const p = map(region("hall", rect(0, 0, 55, 31), "corridor"));
   fp(p).walls = [{ id: "partition", roomId: "hall", name: "Corridor divider", x1: 20, y1: 300, x2: 600, y2: 300 }];

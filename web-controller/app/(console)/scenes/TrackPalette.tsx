@@ -9,6 +9,7 @@ import styles from "./timeline.module.css";
 
 const KIND_BUTTONS: { kind: TrackKind; label: string }[] = [
   { kind: "robot", label: "ロボット" }, { kind: "human", label: "人" }, { kind: "display", label: "画面表示" },
+  { kind: "event", label: "イベント表示" },
 ];
 
 export interface TrackPaletteProps {
@@ -47,6 +48,10 @@ export function TrackPalette(props: TrackPaletteProps) {
       <span>{props.selectedTrack.name}</span>
       <button type="button" className={consoleStyles.secondary} disabled={props.selectedTrack.locked} onClick={props.onAddOpen}>＋ 開閉指示</button>
       <p className={styles.hint}>開始時刻に開き始め、終了時刻に閉じ始めます。</p>
+    </div>}
+    {props.selectedTrack?.kind === "event" && <div className={styles.group} role="group" aria-label="イベント表示の追加">
+      <button type="button" className={consoleStyles.secondary} disabled={props.selectedTrack.locked}
+        onClick={() => props.onAddTrack("event", props.selectedTrack!.id)}>＋ 火災・ゴミ表示</button>
     </div>}
   </div>;
 }

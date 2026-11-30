@@ -1,5 +1,5 @@
 import { boundaryEdge, furnitureCells, regionBounds, removeRegion } from "./floorPlan";
-import { cellCenter, cellNeighbor, type Edge } from "./grid";
+import { cellAt, cellCenter, cellNeighbor, type Edge } from "./grid";
 import { defaultId, type IdFactory } from "./ids";
 import { assertDoorReferences, DOOR_MAX_CELLS, DOOR_MIN_CELLS, doorWidthOk, placeElevator } from "./equipment";
 import type { Room, SceneMap, Wall } from "./types";
@@ -125,14 +125,64 @@ export function paintCells(map: SceneMap, roomId: string, cells: number[], kind:
   return dropInvalidFixtures(result).map;
 }
 
-export function eraseCells(map: SceneMap, cells: number[]): SceneMap {
+export function prepareEraseCells(map: SceneMap, cells: number[]): { map: SceneMap; confirmation: string | null } {
   const erased = new Set(cells);
-  const result = structuredClone(map);
+  let result = structuredClone(map);
+  const removedRooms = result.rooms.filter((room) => room.cells.length > 0 && room.cells.every((cell) => erased.has(cell)));
+  const removedIds = new Set(removedRooms.map((room) => room.id));
+  const removedCells = new Set(removedRooms.flatMap((room) => room.cells));
+  const plan = result.floorPlan;
+  const removedWalls = (plan?.walls ?? []).filter((wall) => removedIds.has(wall.roomId));
+  const wallIds = new Set(removedWalls.map((wall) => wall.id));
+  const removedDoors = (plan?.doors ?? []).filter((door) => removedIds.has(door.roomId) || (door.wallId !== undefined && wallIds.has(door.wallId)));
+  const doorIds = new Set(removedDoors.map((door) => door.id));
+  const removedFurniture = (plan?.furniture ?? []).filter((item) => removedIds.has(item.roomId));
+  const deletedTrack = (track: SceneMap["tracks"][number]) =>
+    (track.kind === "room" && removedIds.has(track.roomId ?? "")) || (track.doorId !== undefined && doorIds.has(track.doorId));
+  const deletedAction = (action: SceneMap["tracks"][number]["actions"][number]) =>
+    (action.doorId !== undefined && doorIds.has(action.doorId)) ||
+    (removedIds.has(action.roomId) && ["event-start", "event-end", "unlock"].includes(action.type));
+  const deletedTargets = new Set(result.tracks.flatMap((track) => track.actions
+    .filter((action) => (deletedTrack(track) || deletedAction(action)) && action.type === "event-start")
+    .map((action) => action.targetId)));
+  for (const track of result.tracks) for (const action of track.actions) {
+    if (!deletedTrack(track) && !deletedAction(action) && action.type === "event-start") deletedTargets.delete(action.targetId);
+  }
+  const removesAction = (action: SceneMap["tracks"][number]["actions"][number]) =>
+    deletedAction(action) || (action.type === "event-end" && deletedTargets.has(action.targetId));
+  let rows = 0, actions = 0, references = 0, positions = 0;
+  for (const track of result.tracks) {
+    if (track.kind === "robot" || track.kind === "human") {
+      if (track.initial && removedCells.has(cellAt(track.initial.x, track.initial.y))) positions++;
+      positions += track.actions.filter((action) => action.type === "move" && removedCells.has(cellAt(action.x, action.y))).length;
+    }
+    const remove = deletedTrack(track);
+    const changed = remove || removedIds.has(track.roomId ?? "") || removedIds.has(track.initial?.roomId ?? "") ||
+      track.actions.some((action) => removedIds.has(action.roomId) || removesAction(action));
+    check(!changed || !track.locked, `「${track.name}」は固定中です。固定を解除してから領域を消してください。`);
+    if (remove) {
+      rows++;
+      actions += track.actions.length;
+      continue;
+    }
+    if (removedIds.has(track.roomId ?? "")) { track.roomId = ""; references++; }
+    if (track.initial && removedIds.has(track.initial.roomId)) { track.initial.roomId = ""; references++; }
+    track.actions = track.actions.filter((action) => {
+      if (removesAction(action)) { actions++; return false; }
+      if (removedIds.has(action.roomId)) { action.roomId = ""; references++; }
+      return true;
+    });
+  }
+  result.tracks = result.tracks.filter((track) => !deletedTrack(track));
+  for (const room of removedRooms) result = removeRegion(result, room.id);
+  const needsConfirmation = actions > 0 || references > 0 || positions > 0 || removedDoors.length > 0 || removedFurniture.length > 0 || removedWalls.length > 0;
+  const confirmation = needsConfirmation
+    ? `「${removedRooms.map((room) => room.name).join("、")}」を消すと、関連する行 ${rows}件・動作 ${actions}件、扉 ${removedDoors.length}件・家具 ${removedFurniture.length}件・壁 ${removedWalls.length}件を削除し、位置や動作の領域参照 ${references}件を解除します。消去範囲にある初期位置・移動先 ${positions}件を含め、経路や位置の再設定が必要になる場合があります。`
+    : null;
   const roomsModified: string[] = [];
   for (const room of result.rooms) {
     if (room.cells.length === 0) continue;
     const remaining = room.cells.filter((cell) => !erased.has(cell));
-    check(remaining.length > 0, `「${room.name}」の最後のセルは消せません。参照保護のため領域を維持します。`);
     // Only track rooms that actually changed
     if (remaining.length !== room.cells.length) {
       roomsModified.push(room.id);
@@ -143,15 +193,26 @@ export function eraseCells(map: SceneMap, cells: number[]): SceneMap {
   for (const roomId of roomsModified) {
     generateBoundaryWalls(result, roomId);
   }
-  return dropInvalidFixtures(result).map;
+  return { map: dropInvalidFixtures(result).map, confirmation };
+}
+
+export function eraseCells(map: SceneMap, cells: number[]): SceneMap {
+  const result = prepareEraseCells(map, cells);
+  check(!result.confirmation, "関連する動作や設備を削除するには確認が必要です。");
+  return result.map;
 }
 
 export function setRoomProps(
-  map: SceneMap, roomId: string, patch: Partial<Pick<Room, "name" | "kind" | "material" | "color">>,
+  map: SceneMap, roomId: string, patch: Partial<Pick<Room, "name" | "kind" | "material" | "color" | "appearance">>,
 ): SceneMap {
   const result = structuredClone(map);
   const room = result.rooms.find((item) => item.id === roomId);
   check(room, "領域が見つかりません。");
+  if (patch.appearance !== undefined) {
+    check(["standard", "elevator", "continuing-hall"].includes(patch.appearance), "領域の表示が正しくありません。");
+    check(patch.appearance !== "elevator" || room.kind === "room", "エレベーターは部屋に設定してください。");
+    room.appearance = patch.appearance;
+  }
   if (patch.name !== undefined) {
     const name = String(patch.name).trim();
     check(name.length >= 1 && name.length <= 120, "領域名は1〜120文字で入力してください。");
@@ -160,6 +221,7 @@ export function setRoomProps(
   if (patch.kind !== undefined) {
     check(KINDS.includes(patch.kind), "領域の種類が正しくありません。");
     room.kind = patch.kind;
+    if (patch.kind === "corridor" && room.appearance === "elevator") room.appearance = "standard";
   }
   if (patch.material !== undefined) {
     check(MATERIALS.includes(patch.material), "床材が正しくありません。");

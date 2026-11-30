@@ -11,24 +11,24 @@ import { toJapanese } from "./mapEditMessages";
 import { validateMapName } from "./mapTabsLogic";
 import { blockCells, entranceRect, rectangleBlocks, strokeBlocks, type DrawMode } from "./mapEditPointer";
 import {
-  addRegion, commitElevator, eraseCells, paintCells, removeRegionChecked, setRoomProps,
+  addRegion, commitElevator, paintCells, prepareEraseCells, removeRegionChecked, setRoomProps,
 } from "./mapEditRegions";
 import { newTrack } from "./model";
 import type { DoorMode, FurnitureType, Room, SceneMap, Segment } from "./types";
-import { CELL_COUNT, CELL_MM, COLUMNS, EDIT_GRID_OPTIONS, type EditGridMm } from "./units";
+import { AREA_HEIGHT_MM, AREA_WIDTH_MM, CELL_COUNT, CELL_MM, COLUMNS, EDIT_GRID_OPTIONS, type EditGridMm } from "./units";
 
 export const MAP_UNDO_LIMIT = 100;
 const MAX_TRACKS = 128;
 
 export type MapTool =
-  "room" | "corridor" | "erase" | "elevator" | "select" | "door" | "gate" | "partition" | "furniture" | "charging";
+  "room" | "corridor" | "erase" | "elevator" | "select" | "label" | "door" | "gate" | "partition" | "furniture" | "charging";
 export type EditorMode = "zoning" | "room";
 export type DoorEdge = Edge | "auto";
 export type Rotation = 0 | 90 | 180 | 270;
 export type { DrawMode };
 
 export const ZONING_TOOLS: readonly MapTool[] = ["room", "corridor", "erase", "elevator"];
-export const ROOM_TOOLS: readonly MapTool[] = ["select", "door", "gate", "partition", "furniture", "charging"];
+export const ROOM_TOOLS: readonly MapTool[] = ["select", "label", "door", "gate", "partition", "furniture", "charging"];
 const STROKE_TOOLS: readonly MapTool[] = ["room", "corridor", "erase", "elevator", "gate", "partition", "furniture", "charging"];
 
 export interface MapStroke {
@@ -63,6 +63,7 @@ export interface MapEditSession {
   stroke(): MapStroke | null;
   doorPreview(): readonly Segment[] | null;
   gatePreview(): GatePreview | null;
+  eraseConfirmation(): string | null;
   isDirty(): boolean;
   canUndo(): boolean;
   canRedo(): boolean;
@@ -85,13 +86,15 @@ export interface MapEditSession {
   strokeMove(cell: number): void;
   strokeEnd(cell?: number): void;
   strokeCancel(): void;
+  confirmErase(accept: boolean): void;
   placeDoorAt(x: number, y: number, maxDistance: number): void;
   hoverDoor(x: number, y: number, maxDistance: number): void;
   hoverGate(x: number, y: number): void;
   clearPlacementPreview(): void;
   addRegionOfTool(): void;
   deleteRegion(): void;
-  setRoomProps(patch: Partial<Pick<Room, "name" | "kind" | "material" | "color">>): void;
+  setRoomProps(patch: Partial<Pick<Room, "name" | "kind" | "material" | "color" | "appearance">>): void;
+  setRoomLabel(id: string, label: NonNullable<Room["label"]>): void;
   rotateSelected(): void;
   setSelectedRotation(rotation: Rotation): void;
   setSelectedFurnitureType(type: FurnitureType): void;
@@ -137,6 +140,7 @@ export function createMapEditSession(source: SceneMap, makeId: IdFactory = defau
   let error: string | null = null;
   let notice: string | null = null;
   let active: ActiveStroke | null = null;
+  let pendingErase: { source: SceneMap; map: SceneMap; message: string } | null = null;
   let strokeView: MapStroke | null = null;
   let preview: readonly Segment[] | null = null;
   let gatePreview: GatePreview | null = null;
@@ -280,7 +284,9 @@ export function createMapEditSession(source: SceneMap, makeId: IdFactory = defau
     if (s.tool === "room" || s.tool === "corridor") {
       commit(paintCells(map, roomId ?? "", cells, s.tool));
     } else if (s.tool === "erase") {
-      commit(eraseCells(map, cells));
+      const prepared = prepareEraseCells(map, cells);
+      if (prepared.confirmation) pendingErase = { source: map, map: prepared.map, message: prepared.confirmation };
+      else commit(prepared.map);
     } else if (s.tool === "elevator") {
       const pending = pendingElevator();
       if (!pending) throw new Error("先に「新しい領域」でエレベーター領域を追加してください。");
@@ -365,6 +371,7 @@ export function createMapEditSession(source: SceneMap, makeId: IdFactory = defau
     stroke: () => strokeView,
     doorPreview: () => preview,
     gatePreview: () => gatePreview,
+    eraseConfirmation: () => pendingErase?.message ?? null,
     isDirty() {
       if (dirtyFor !== hist.present) {
         dirtyFor = hist.present;
@@ -531,6 +538,16 @@ export function createMapEditSession(source: SceneMap, makeId: IdFactory = defau
       notice = null;
       bump();
     },
+    confirmErase(accept) {
+      const pending = pendingErase;
+      if (!pending) return;
+      pendingErase = null;
+      if (accept) {
+        if (draft() !== pending.source) error = "マップが変更されたため、もう一度消去してください。";
+        else { commit(pending.map); sanitizeSelection(); error = null; }
+      }
+      bump();
+    },
 
     placeDoorAt(x, y, maxDistance) {
       if (attempt(() => {
@@ -600,6 +617,18 @@ export function createMapEditSession(source: SceneMap, makeId: IdFactory = defau
       });
       bump();
     },
+    setRoomLabel(id, label) {
+      attempt(() => {
+        const room = roomById(id);
+        if (!room) throw new Error("部屋・廊下が見つかりません。");
+        if (!Number.isFinite(label.x) || !Number.isFinite(label.y) || !Number.isFinite(label.fontSize) ||
+          label.x < 0 || label.x > AREA_WIDTH_MM || label.y < 0 || label.y > AREA_HEIGHT_MM || label.fontSize < 1 || label.fontSize > 200) {
+          throw new Error("文字の位置またはサイズが不正です。");
+        }
+        commit({ ...draft(), rooms: draft().rooms.map((item) => item.id === id ? { ...item, label: { ...label } } : item) });
+      });
+      bump();
+    },
     rotateSelected() {
       withSelectedItem("回転する家具を「選択」でクリックしてください。", (id) => rotateFurnitureBy(draft(), id, 1));
     },
@@ -660,11 +689,11 @@ export function createMapEditSession(source: SceneMap, makeId: IdFactory = defau
         return { ok: false, error: message };
       };
       if (active) return fail("ドラッグを終了してから適用してください。");
+      if (pendingErase) return fail("領域の消去を確認してください。");
       const map = draft();
       const named = validateMapName(map.name);
       if (!named.ok) return fail(named.error);
       const name = named.name;
-      if (map.rooms.length === 0) return fail("1つ以上の領域を描いてください。");
       const added = map.rooms.filter((room) => !originalRoomIds.has(room.id));
       if (map.tracks.length + added.length > MAX_TRACKS) {
         return fail(`新しい領域の部屋トラックを含めると${MAX_TRACKS}本を超えます。領域を追加する前にトラックを減らしてください。`);

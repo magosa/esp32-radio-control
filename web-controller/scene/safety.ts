@@ -100,8 +100,11 @@ function rectangleDistance(a: Point, b: Point, r: { x: number; y: number; width:
 export function createSafety(map: SceneMap): Safety {
   const navigation = buildNavigation(map), zones = new Map<string, SafetyZone>(), cellZones = new Map<number, string>();
   const available = new Set(navigation.cells.filter((c) => c.traversable).map((c) => c.cell));
-  for (const room of map.rooms.filter((r) => r.kind === "corridor")) {
-    const cells = new Set(room.cells.filter((c) => available.has(c))), narrow = new Set<number>();
+  const corridors = map.rooms.filter((r) => r.kind === "corridor");
+  const corridorOwner = new Map(corridors.flatMap((room) => room.cells.map((cell) => [cell, room] as const)));
+  const narrow = new Set<number>();
+  for (const room of corridors) {
+    const cells = new Set(room.cells.filter((c) => available.has(c)));
     const run = (cell: number, one: Edge, two: Edge) => {
       let n = 1;
       for (const edge of [one, two]) {
@@ -113,17 +116,27 @@ export function createSafety(map: SceneMap): Safety {
     for (const cell of Array.from(cells)) {
       if (Math.min(run(cell, "left", "right"), run(cell, "top", "bottom")) <= ONE_AT_A_TIME_CELLS) narrow.add(cell);
     }
-    while (narrow.size) {
-      const start = narrow.values().next().value!, queue = [start];
-      narrow.delete(start);
-      for (let i = 0; i < queue.length; i++) for (const edge of ["left", "right", "top", "bottom"] as const) {
-        const next = cellNeighbor(queue[i], edge);
-        if (narrow.delete(next)) queue.push(next);
-      }
-      const id = `${room.id}:${start}`;
-      zones.set(id, { id, name: room.name, cells: new Set(queue) });
-      queue.forEach((cell) => cellZones.set(cell, id));
+  }
+  const connected = (a: number, b: number) => {
+    if (corridorOwner.get(a) === corridorOwner.get(b)) return true;
+    const p = cellCenter(a), q = cellCenter(b);
+    const vertical = p.x !== q.x, boundary = vertical ? (p.x + q.x) / 2 : (p.y + q.y) / 2;
+    const low = (vertical ? p.y : p.x) - CELL_MM / 2, high = low + CELL_MM;
+    return !navigation.walls.some((wall) => vertical
+      ? wall.x1 === boundary && wall.x2 === boundary && Math.max(wall.y1, wall.y2) > low && Math.min(wall.y1, wall.y2) < high
+      : wall.y1 === boundary && wall.y2 === boundary && Math.max(wall.x1, wall.x2) > low && Math.min(wall.x1, wall.x2) < high);
+  };
+  while (narrow.size) {
+    const start = narrow.values().next().value!, queue = [start];
+    narrow.delete(start);
+    for (let i = 0; i < queue.length; i++) for (const edge of ["left", "right", "top", "bottom"] as const) {
+      const next = cellNeighbor(queue[i], edge);
+      if (narrow.has(next) && connected(queue[i], next)) { narrow.delete(next); queue.push(next); }
     }
+    const room = corridorOwner.get(start)!;
+    const id = `${room.id}:${start}`;
+    zones.set(id, { id, name: room.name, cells: new Set(queue) });
+    queue.forEach((cell) => cellZones.set(cell, id));
   }
   return { navigation, zones, cellZones, robotRadius: SAFETY_RADIUS_MM };
 }

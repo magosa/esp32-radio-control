@@ -14,9 +14,13 @@ async function openEditor(page: Page) {
 
 // Cell centre in mm -> page pixels, through the live svg box (y axis points up in mm).
 async function px(page: Page, x: number, y: number) {
-  const box = await editor(page).locator("svg[role=img]").boundingBox();
-  if (!box) throw new Error("map svg is not visible");
-  return { x: box.x + (x / 1100) * box.width, y: box.y + ((620 - y) / 620) * box.height };
+  return editor(page).locator("svg[role=img]").evaluate((svg, point) => {
+    if (!(svg instanceof SVGSVGElement)) throw new Error("map svg is not visible");
+    const matrix = svg.getScreenCTM();
+    if (!matrix) throw new Error("map transform is unavailable");
+    const screen = new DOMPoint(point.x, 620 - point.y).matrixTransform(matrix);
+    return { x: screen.x, y: screen.y };
+  }, { x, y });
 }
 const centre = (col: number, row: number) => ({ x: col * 20 + 10, y: row * 20 + 10 });
 
@@ -35,6 +39,24 @@ async function click(page: Page, at: { x: number; y: number }) {
 
 const room = (id: string, name: string, cells: number[], extra: Record<string, unknown> = {}) =>
   ({ id, name, color: "#8d9bff", kind: "room", material: "concrete", cells, ...extra });
+
+test("room appearance can be set to elevator and persists without adding a door", async ({ page }) => {
+  await openSeeded(page, [seedMap({ rooms: [room("r1", "会議室", cellsOf(5, 5, 7, 7))] })]);
+  const base = await latestRevision(page);
+  await openEditor(page);
+  await editor(page).getByLabel("部屋の表示").selectOption("elevator");
+  await expect(editor(page).locator('[data-part="elevator-walls"] line')).toHaveCount(12);
+  await button(page, "マップに適用").click();
+  await waitSaved(page, base + 1);
+  await page.reload();
+  await expect(page.locator('[data-part="elevator-floor"]')).toHaveCount(1);
+  await expect(page.locator('[data-part="elevator-floor"] text')).toHaveCount(0);
+  await expect(page.locator('[data-part="elevator-walls"] line')).toHaveCount(12);
+  const response = await page.request.get("/api/scenes/latest");
+  const latest = await response.json();
+  expect(latest.project.maps[0].rooms[0].cells).toEqual(cellsOf(5, 5, 7, 7));
+  expect(latest.project.maps[0].floorPlan.doors).toHaveLength(0);
+});
 
 test("draw a room by rectangle drag, apply it, and it survives a reload", async ({ page }) => {
   await openSeeded(page, [seedMap()]);
@@ -56,14 +78,13 @@ test("draw a room by rectangle drag, apply it, and it survives a reload", async 
   await expect(status(page)).toContainText("1 領域 / 121 セル");
 });
 
-test("apply is refused with a reason until the map has a region", async ({ page }) => {
+test("an empty map can be applied", async ({ page }) => {
   await openSeeded(page, [seedMap()]);
   const base = await latestRevision(page);
   await openEditor(page);
   await button(page, "マップに適用").click();
-  await expect(appAlert(page)).toHaveText("1つ以上の領域を描いてください。");
-  await expect(editor(page)).toBeVisible();
-  expect(await latestRevision(page)).toBe(base);
+  await expect(editor(page)).toBeHidden();
+  await waitSaved(page, base + 1);
 });
 
 test("cancel keeps the map and history; Esc with changes asks first; Ctrl+Z inside the dialog does not undo the project", async ({ page }) => {
@@ -122,26 +143,39 @@ test("after applying, Ctrl+Z on the page undoes the whole map edit as one step",
   await expect(status(page)).toContainText("0 領域");
 });
 
-test("the last cell of a region cannot be erased, and a region used by a track cannot be deleted", async ({ page }) => {
-  const track = { id: "t1", kind: "room", name: "会議室", color: "#8d9bff", muted: false, locked: false, actions: [], roomId: "r1" };
+test("whole-region erase confirms related actions, supports cancel and undo, and saves an empty map", async ({ page }) => {
+  const action = { id: "a1", name: "火災", type: "event-start", position: 0, runSeconds: 3,
+    x: 0, y: 0, yaw: 0, roomId: "r1", targetId: "event1", text: "", state: "fire" };
+  const track = { id: "t1", kind: "room", name: "会議室", color: "#8d9bff", muted: false, locked: false, actions: [action], roomId: "r1" };
   await openSeeded(page, [seedMap({
     rooms: [room("r1", "会議室", cellsOf(5, 5, 7, 7)), room("r2", "倉庫", cellsOf(12, 5, 14, 7))], tracks: [track],
   })]);
   await openEditor(page);
   await button(page, "消しゴム").click();
   await button(page, "長方形ドラッグ").click();
-  await drag(page, centre(5, 5), centre(7, 7));
-  await expect(appAlert(page)).toContainText("最後のセル");
-  await expect(status(page)).toContainText("2 領域 / 18 セル");
-
-  await editor(page).getByLabel("領域を選択").selectOption({ label: "部屋 · 会議室" });
-  await button(page, "領域を削除").click();
-  await expect(appAlert(page)).toContainText("参照されている");
-  await expect(status(page)).toContainText("2 領域");
-
-  await editor(page).getByLabel("領域を選択").selectOption({ label: "部屋 · 倉庫" });
-  await button(page, "領域を削除").click();
+  await drag(page, centre(12, 5), centre(14, 7));
   await expect(status(page)).toContainText("1 領域 / 9 セル");
+  await drag(page, centre(5, 5), centre(7, 7));
+  const confirm = editor(page).getByRole("alertdialog", { name: "関連データを確認" });
+  await expect(confirm).toContainText("動作 1件");
+  await confirm.getByRole("button", { name: "キャンセル" }).click();
+  await expect(status(page)).toContainText("1 領域 / 9 セル");
+  await drag(page, centre(5, 5), centre(7, 7));
+  await confirm.getByRole("button", { name: "領域を消去" }).click();
+  await expect(status(page)).toContainText("0 領域 / 0 セル");
+  await button(page, "元に戻す").click();
+  await expect(status(page)).toContainText("1 領域 / 9 セル");
+  await button(page, "やり直し").click();
+  await expect(status(page)).toContainText("0 領域 / 0 セル");
+  await button(page, "マップに適用").click();
+  await waitSaved(page);
+  await page.reload();
+  await openEditor(page);
+  await expect(status(page)).toContainText("0 領域 / 0 セル");
+  const response = await page.request.get("/api/scenes/latest");
+  const saved = await response.json();
+  expect(saved.project.maps[0].rooms).toHaveLength(0);
+  expect(saved.project.maps[0].tracks).toHaveLength(0);
 });
 
 const BIG_ROOM = [room("r1", "\u4f1a\u8b70\u5ba4", cellsOf(5, 5, 24, 24))];

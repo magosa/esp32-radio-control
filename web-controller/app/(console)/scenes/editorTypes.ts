@@ -33,7 +33,7 @@ export interface PickValue {
   appearAt?: number;
   roomId?: string;
   coordinateMode?: CoordinateMode;
-  display?: Pick<Action, "text" | "displayTemplate">;
+  display?: Pick<Action, "text" | "displayTemplate" | "displayWidth" | "displayHeight">;
 }
 
 // Asks the page to open the map coordinate picker. `onSelect` returns a Japanese reason to keep the picker open.
@@ -45,7 +45,7 @@ export interface PickRequest {
   help?: string;
   color?: string;
   count?: number;
-  display?: Pick<Action, "text" | "displayTemplate">;
+  display?: Pick<Action, "text" | "displayTemplate" | "displayWidth" | "displayHeight">;
   value: PickValue;
   onSelect(value: PickValue): string | null;
 }

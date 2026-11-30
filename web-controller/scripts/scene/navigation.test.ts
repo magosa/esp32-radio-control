@@ -1,9 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { cellIndex, type Edge } from "../../scene/grid";
-import { equipmentRectangle, placeDoor, placeGate } from "../../scene/equipment";
+import { equipmentRectangle, mergedDoors, placeDoor, placeGate } from "../../scene/equipment";
 import { createProject, projectForSave, validateProject } from "../../scene/model";
-import { buildNavigation } from "../../scene/navigation";
+import { buildNavigation, elevatorBoundaryWalls } from "../../scene/navigation";
 import { validateFloorPlan } from "../../scene/floorPlan";
 import type { Room, SceneMap, Segment } from "../../scene/types";
 
@@ -104,6 +104,46 @@ test("shared walls between rooms are exported once", () => {
   const n = buildNavigation(map(region("a", [0]), region("b", [1])));
   assert.equal(n.walls.length, 7);
   assert.equal(n.walls.filter((w) => w.x1 === 20 && w.x2 === 20).length, 1);
+});
+
+test("elevator walls follow navigation for irregular regions and each door direction", () => {
+  const cells = [cellIndex(2, 2), cellIndex(3, 2), cellIndex(2, 3)];
+  const starts: Record<Edge, number> = {
+    bottom: cells[0], top: cells[2], left: cells[0], right: cells[1],
+  };
+  for (const edge of EDGES) {
+    const p = map({ ...region("lift", cells), appearance: "elevator" });
+    fp(p).doors.push({ id: "door", roomId: "lift", cell: starts[edge], edge });
+    const before = structuredClone(p);
+    const rendered = elevatorBoundaryWalls(p, mergedDoors(p));
+    assert.deepEqual(rendered, buildNavigation(p).walls);
+    const opening = mergedDoors(p)[0].opening;
+    assert.equal(rendered.some((wall) => wall.x1 === wall.x2 && wall.x1 === opening.x1 &&
+      wall.x1 === opening.x2 && wall.y1 < opening.y2 && wall.y2 > opening.y1), false);
+    assert.equal(rendered.some((wall) => wall.y1 === wall.y2 && wall.y1 === opening.y1 &&
+      wall.y1 === opening.y2 && wall.x1 < opening.x2 && wall.x2 > opening.x1), false);
+    assert.deepEqual(p, before);
+  }
+  const closed = map({ ...region("lift", cells), appearance: "elevator" });
+  assert.deepEqual(elevatorBoundaryWalls(closed, []), buildNavigation(closed).walls);
+});
+
+test("elevator walls account for a neighboring room's door without drawing unrelated doors", () => {
+  const p = map(
+    { ...region("lift", rect(0, 1, 2, 1)), appearance: "elevator" },
+    region("hall", rect(0, 0, 2, 1), "corridor"),
+    region("other", rect(4, 0, 1, 1)),
+  );
+  fp(p).doors.push(
+    { id: "shared-a", roomId: "hall", cell: cellIndex(0, 0), edge: "top" },
+    { id: "shared-b", roomId: "hall", cell: cellIndex(1, 0), edge: "top" },
+    { id: "unrelated", roomId: "other", cell: cellIndex(4, 0), edge: "bottom" },
+  );
+  const walls = elevatorBoundaryWalls(p, mergedDoors(p));
+  assert.ok(hasWall(walls, { x1: 0, y1: 20, x2: 4, y2: 20 }));
+  assert.ok(hasWall(walls, { x1: 36, y1: 20, x2: 40, y2: 20 }));
+  assert.equal(walls.some((wall) => wall.y1 === 20 && wall.y2 === 20 && wall.x1 < 36 && wall.x2 > 4), false);
+  assert.equal(walls.some((wall) => wall.x1 >= 80 || wall.x2 >= 80), false);
 });
 
 test("maps without a floor plan still export cell-based navigation", () => {
