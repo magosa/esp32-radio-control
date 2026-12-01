@@ -1,3 +1,6 @@
 /* The root layout paints the body dark slate; the surface itself must be pure black outside the drawn area. */
 .screen { position: fixed; inset: 0; background: #000; overflow: hidden; cursor: none; user-select: none; }
 .surface { display: block; width: 100vw; height: 100vh; }
+.fullscreenPrompt { position: absolute; top: 12px; left: 50%; transform: translateX(-50%); z-index: 1; text-align: center; cursor: auto; }
+.fullscreenPrompt button { padding: 10px 16px; border: 1px solid #fff; border-radius: 6px; background: #172338; color: #fff; font: inherit; cursor: pointer; }
+.fullscreenPrompt p { padding: 8px; background: #172338; color: #fff; }

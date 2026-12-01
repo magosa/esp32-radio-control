@@ -1,4 +1,3 @@
-export const MAX_MAPS = 8;
 const MAX_NAME_CHARS = 60;
 
 export function nextMapName(names: string[]): string {
@@ -15,7 +14,6 @@ export function validateMapName(raw: string, _existing?: string): { ok: true; na
   return { ok: true, name };
 }
 
-export const canAddMap = (count: number): boolean => count < MAX_MAPS;
 export const canDeleteMap = (count: number): boolean => count > 1;
 
 export function neighbourTab(ids: string[], activeId: string, key: "ArrowLeft" | "ArrowRight" | "Home" | "End"): string {

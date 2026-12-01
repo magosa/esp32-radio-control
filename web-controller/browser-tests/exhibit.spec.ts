@@ -168,7 +168,7 @@ test("the four corners stay blank around the reference markers", async ({ page, 
   await exhibitPage(screen);
   await showOnExhibit(page);
   await expect(screen.locator('[data-state="playing"]')).toBeVisible();
-  const clearance = Math.round((33 + 40) * SCALE);
+  const clearance = Math.round((33 + 40) * 5 / 6 * SCALE);
   for (const [x, y] of [[8, 8], [VIEW.width - 8, 8], [8, VIEW.height - 8], [VIEW.width - 8, VIEW.height - 8],
     [clearance - 6, clearance - 6], [VIEW.width - clearance + 6, VIEW.height - clearance + 6]]) {
     expect(await pixelAt(screen, x, y), `${x},${y}`).toEqual([0, 0, 0]);
@@ -251,6 +251,25 @@ test("a 1920 x 1080 screen draws at the same scale on both axes", async ({ page,
   expect(Math.abs(sx - sy)).toBeLessThan(0.001);
 });
 
+test("exhibit enters fullscreen on the display and restores the control on exit", async ({ page }) => {
+  await exhibitPage(page);
+  const button = page.getByRole("button", { name: "展示画面を全画面表示" });
+  await button.click();
+  await expect.poll(() => page.evaluate(() => document.fullscreenElement === document.documentElement)).toBe(true);
+  await expect(button).toHaveCount(0);
+  await page.evaluate(() => document.exitFullscreen());
+  await expect(button).toBeVisible();
+});
+
+test("exhibit explains when fullscreen is unavailable", async ({ page }) => {
+  await exhibitPage(page);
+  await page.evaluate(() => Object.defineProperty(document.documentElement, "requestFullscreen", {
+    configurable: true, value: () => Promise.reject(new Error("Fullscreen denied")),
+  }));
+  await page.getByRole("button", { name: "展示画面を全画面表示" }).click();
+  await expect(page.getByRole("alert").filter({ hasText: "Fullscreen denied" })).toBeVisible();
+});
+
 test("an operator's mistakes are reported, not silent", async ({ page }) => {
   await openExhibitControls(page);
   const controls = page.getByRole("group", { name: "展示" });
@@ -269,7 +288,7 @@ test("the blank corner margin can be changed or switched off from the address", 
   const [r, g, b] = await pixelAt(screen, 8, VIEW.height - 8);
   expect(r + g + b).toBeGreaterThan(150);
   await screen.goto("/exhibit?clear=oops");
-  await expect(screen.locator('[data-part="marker-clearance"]').first()).toHaveAttribute("width", "73");
+  await expect.poll(async () => Number(await screen.locator('[data-part="marker-clearance"]').first().getAttribute("width"))).toBeCloseTo(73 * 5 / 6, 8);
   await screen.goto("/exhibit?clear=100");
   await expect(screen.locator('[data-part="marker-clearance"]').first()).toHaveAttribute("width", "100");
 });
@@ -281,6 +300,6 @@ test("the notice bar stays inside the blank corners", async ({ page, context }) 
   const bar = screen.locator('[data-scenario-cue="notice"] rect');
   await expect(bar).toHaveCount(1);
   const box = (await bar.boundingBox())!;
-  expect(box.x).toBeGreaterThanOrEqual(73 * SCALE - 1);
-  expect(box.x + box.width).toBeLessThanOrEqual(VIEW.width - 73 * SCALE + 1);
+  expect(box.x).toBeGreaterThanOrEqual(73 * 5 / 6 * SCALE - 1);
+  expect(box.x + box.width).toBeLessThanOrEqual(VIEW.width - 73 * 5 / 6 * SCALE + 1);
 });

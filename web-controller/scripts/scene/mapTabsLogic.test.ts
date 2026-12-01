@@ -1,8 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { MAX_MAPS, afterDelete, canAddMap, canDeleteMap, neighbourTab, nextMapName, validateMapName } from "../../scene/mapTabsLogic";
-
-test("MAX_MAPS is 8", () => assert.equal(MAX_MAPS, 8));
+import { afterDelete, canDeleteMap, neighbourTab, nextMapName, validateMapName } from "../../scene/mapTabsLogic";
 
 test("nextMapName fills the first unused number", () => {
   assert.equal(nextMapName([]), "マップ 1");
@@ -32,10 +30,7 @@ test("validateMapName still returns the trimmed name when it equals existing", (
   assert.deepEqual(same, { ok: true, name: "マップ 1" });
 });
 
-test("canAddMap / canDeleteMap boundaries", () => {
-  assert.equal(canAddMap(7), true);
-  assert.equal(canAddMap(8), false);
-  assert.equal(canAddMap(9), false);
+test("canDeleteMap boundaries", () => {
   assert.equal(canDeleteMap(1), false);
   assert.equal(canDeleteMap(2), true);
   assert.equal(canDeleteMap(0), false);

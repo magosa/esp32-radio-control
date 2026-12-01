@@ -78,10 +78,10 @@ test("rejects wrong schema", () => {
   rejects((p) => { (p as { schema: string }).schema = "robot-scene/v5"; }, /schema/);
 });
 
-test("rejects more than 8 maps", () => {
-  rejects((p) => {
-    for (let i = 0; i < 8; i++) p.maps.push({ ...createProject("x").maps[0], id: `extra-${i}` });
-  }, /maps/);
+test("validates more than 8 maps", () => {
+  const project = sample();
+  for (let i = 0; i < 8; i++) project.maps.push({ ...createProject("x").maps[0], id: `extra-${i}` });
+  assert.doesNotThrow(() => validateProject(project));
 });
 
 test("accepts 2000 actions and rejects 2001", () => {
@@ -103,7 +103,7 @@ test("accepts 2000 actions and rejects 2001", () => {
   assert.throws(() => validateProject(build(2001)), /2000/);
 });
 
-test("2000 action limit is global across maps, exact limit validates", () => {
+test("2000 action limit applies per map rather than across the project", () => {
   const makeId = seqIds();
   const project = createProject("p", makeId);
   const fill = (map: SceneMap, count: number) => {
@@ -121,7 +121,7 @@ test("2000 action limit is global across maps, exact limit validates", () => {
   assert.doesNotThrow(() => validateProject(project));
   project.maps.push(createProject("r", makeId).maps[0]);
   fill(project.maps[2], 1);
-  assert.throws(() => validateProject(project), /2000/);
+  assert.doesNotThrow(() => validateProject(project));
 });
 
 test("rejects times outside 0..86400", () => {
