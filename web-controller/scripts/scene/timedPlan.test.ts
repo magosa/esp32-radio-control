@@ -122,14 +122,16 @@ test("signage display cues validate, overlap with expressions, and sample on the
   robot.expressions = [
     { id: "disp-1", expression: "cleaning_active", position: 0, runSeconds: 4 },
     { id: "disp-2", expression: "cleaning", position: 3, runSeconds: 3 },
-    { id: "disp-3", expression: "standby", position: 6, runSeconds: 2 },
+    { id: "disp-3", expression: "env_sensing", position: 6, runSeconds: 2 },
+    { id: "disp-4", expression: "security", position: 8, runSeconds: 2 },
   ];
   validateProject(projectForSave(project));
   const plan = compilePlan(map);
   assert.equal(samplePlan(plan, 1).actors[0].expression, "cleaning_active");
   assert.equal(samplePlan(plan, 3.5).actors[0].expression, "cleaning");
-  assert.equal(samplePlan(plan, 6.5).actors[0].expression, "standby");
-  assert.equal(samplePlan(plan, 8).actors[0].expression, undefined);
+  assert.equal(samplePlan(plan, 6.5).actors[0].expression, "env_sensing");
+  assert.equal(samplePlan(plan, 8.5).actors[0].expression, "security");
+  assert.equal(samplePlan(plan, 10).actors[0].expression, undefined);
 });
 
 test("fixed timeline uses exact bar start/end and keeps mm segments as the planned trajectory", () => {

@@ -155,7 +155,9 @@ export type SignageId =
   | "charging"
   | "cleaning_active"
   | "cleaning"
-  | "standby";
+  | "standby"
+  | "env_sensing"
+  | "security";
 
 export type DisplayLayoutMode = "split" | "full" | "auto" | SignageId;
 

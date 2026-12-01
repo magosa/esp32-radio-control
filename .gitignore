@@ -35,6 +35,7 @@ Thumbs.db
 esp32_rc_car/wifi_secrets.h
 wifi_diag_test/wifi_secrets.h
 **/wifi_secrets.h
+**/wifi_secrets.*.h
 !**/wifi_secrets.example.h
 
 # Runtime fleet configuration and local diagnostics

@@ -219,8 +219,9 @@ function Actor({ actor, selected }: { actor: SceneActor; selected?: boolean }) {
         const display = robotDisplayInfo(actor.expression);
         if (!display) return null;
         if (display.kind === "signage") {
+          const pillW = Math.max(104, display.label.length * 14 + 34);
           return <g data-part="robot-expression" data-expression={actor.expression} data-display-kind="signage">
-            <rect x={-52} y={-half - 34} width={104} height={24} rx={6} fill="#0f172a" stroke="#38bdf8" strokeWidth={1.5} opacity={0.95} />
+            <rect x={-pillW / 2} y={-half - 34} width={pillW} height={24} rx={6} fill="#0f172a" stroke="#38bdf8" strokeWidth={1.5} opacity={0.95} />
             <text x={0} y={-half - 17} textAnchor="middle" fontSize={13} fill="#f8fafc" fontWeight={600}>{display.icon} {display.label}</text>
           </g>;
         }

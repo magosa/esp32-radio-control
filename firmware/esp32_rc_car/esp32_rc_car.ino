@@ -796,7 +796,9 @@ enum SignageImageId {
   SIGNAGE_CHARGING,
   SIGNAGE_CLEANING_ACTIVE,
   SIGNAGE_CLEANING,
-  SIGNAGE_STANDBY
+  SIGNAGE_STANDBY,
+  SIGNAGE_ENV_SENSING,
+  SIGNAGE_SECURITY
 };
 
 SignageImageId activeSignage = SIGNAGE_NONE;
@@ -1341,7 +1343,7 @@ void updateFace(FaceLayoutMode layout) {
     doc["type"] = "hello";
     doc["deviceId"] = deviceId;
     doc["name"] = effectiveDisplayName();
-    doc["fw"] = "4.3.2";
+    doc["fw"] = "4.3.3";
     JsonArray capabilities = doc.createNestedArray("capabilities");
     capabilities.add("drive");
     capabilities.add("display");
@@ -1458,6 +1460,12 @@ void updateFace(FaceLayoutMode layout) {
         signageNeedsRedraw = true;
       } else if (strcmp(layoutStr, "standby") == 0) {
         activeSignage = SIGNAGE_STANDBY;
+        signageNeedsRedraw = true;
+      } else if (strcmp(layoutStr, "env_sensing") == 0) {
+        activeSignage = SIGNAGE_ENV_SENSING;
+        signageNeedsRedraw = true;
+      } else if (strcmp(layoutStr, "security") == 0) {
+        activeSignage = SIGNAGE_SECURITY;
         signageNeedsRedraw = true;
       } else if (strcmp(layoutStr, "split") == 0) {
         activeSignage = SIGNAGE_NONE;
@@ -1768,6 +1776,8 @@ void loop() {
       else if (activeSignage == SIGNAGE_CLEANING_ACTIVE) img = SIGNAGE_IMG_CLEANING_ACTIVE;
       else if (activeSignage == SIGNAGE_CLEANING) img = SIGNAGE_IMG_CLEANING;
       else if (activeSignage == SIGNAGE_STANDBY) img = SIGNAGE_IMG_STANDBY;
+      else if (activeSignage == SIGNAGE_ENV_SENSING) img = SIGNAGE_IMG_ENV_SENSING;
+      else if (activeSignage == SIGNAGE_SECURITY) img = SIGNAGE_IMG_SECURITY;
       display.drawRGBBitmap(0, 0, img, SIGNAGE_IMG_W, SIGNAGE_IMG_H);
       wasShowingSignage = true;
       signageNeedsRedraw = false;

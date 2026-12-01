@@ -67,7 +67,7 @@ function useFleetSocketConnection() {
   const [runOp, setRunOp] = useState<PendingOperation | null>(null);
   const [settingsOp, setSettingsOp] = useState<(PendingOperation & { robotId: string }) | null>(null);
   const [calibration, setCalibration] = useState<CalibrationProgressMessage | null>(null);
-  const [calibrationOp, setCalibrationOp] = useState<PendingOperation | null>(null);
+  const [calibrationOp, setCalibrationOp] = useState<(PendingOperation & { robotId: string }) | null>(null);
   const wsRef = useRef<WebSocket | null>(null);
   const assignmentSequence = useRef(0);
 
@@ -133,6 +133,7 @@ function useFleetSocketConnection() {
           ? { ...previous, pending: false, done: msg.ok, error: msg.ok ? undefined : msg.error || "校正の操作に失敗しました" } : previous);
       } else if (msg.type === "calibrationProgress") {
         setCalibration(msg);
+        setCalibrationOp((previous) => previous?.robotId === msg.robotId ? null : previous);
       } else if (msg.type === "exhibitState") {
         setExhibit({ session: msg.session, offsetMs: msg.serverNow - Date.now() });
       } else if (msg.type === "sceneRunState") {
@@ -262,13 +263,13 @@ function useFleetSocketConnection() {
   const startCalibration = useCallback((robotId: string) => {
     const requestId = `${Date.now()}-${++assignmentSequence.current}`;
     const sent = send({ type: "startCalibration", requestId, robotId });
-    setCalibrationOp({ requestId, pending: sent, error: sent ? undefined : "ハブ未接続" });
+    setCalibrationOp({ requestId, robotId, pending: sent, error: sent ? undefined : "ハブ未接続" });
   }, [send]);
 
   const abortCalibration = useCallback((robotId: string) => {
     const requestId = `${Date.now()}-${++assignmentSequence.current}`;
     const sent = send({ type: "abortCalibration", requestId, robotId });
-    setCalibrationOp({ requestId, pending: sent, error: sent ? undefined : "ハブ未接続" });
+    setCalibrationOp({ requestId, robotId, pending: sent, error: sent ? undefined : "ハブ未接続" });
   }, [send]);
 
   const sendCommand = useCallback(

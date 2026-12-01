@@ -396,7 +396,7 @@ export class FleetHub {
         if (typeof msg.requestId !== "string" || typeof msg.robotId !== "string") throw new Error("Invalid calibration request");
         const robot = this.store.getRobots().find((r) => r.robotId === msg.robotId);
         if (!robot) throw new Error("Robot not found");
-        if (this.runner.snapshot().phase !== "idle") throw new Error("シーン実行中は校正できません");
+        if (this.runner.active) throw new Error("シーン実行中は校正できません");
         if (this.activeCalibration) throw new Error("別の校正が実行中です");
         const deviceId = robot.driveDeviceId;
         if (!this.registry.getOnlineDeviceIds().includes(deviceId)) throw new Error("走行デバイスが未接続です");

@@ -66,6 +66,7 @@ export default function RobotsPage() {
     settingsOp,
     saveRobotSettings,
     calibration,
+    calibrationOp,
     startCalibration,
     abortCalibration,
   } = useFleetSocket();
@@ -180,6 +181,10 @@ export default function RobotsPage() {
 
               {calibration?.robotId === robot.robotId && calibration.error && (
                 <small role="alert" style={{ color: "#ef4444" }}>{calibration.error}</small>
+              )}
+
+              {calibrationOp?.robotId === robot.robotId && calibrationOp.error && (
+                <small role="alert" style={{ color: "#ef4444" }}>{calibrationOp.error}</small>
               )}
 
               {!isCalibrating && motion && (

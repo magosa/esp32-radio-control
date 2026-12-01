@@ -20,6 +20,8 @@ export const SIGNAGE_DISPLAYS: readonly { id: SignageId; label: string; badge: s
   { id: "cleaning_active", label: "清掃中", badge: "🧹" },
   { id: "cleaning", label: "清掃完了", badge: "✨" },
   { id: "standby", label: "待機中", badge: "🌙" },
+  { id: "env_sensing", label: "環境データ測定中", badge: "🌡️" },
+  { id: "security", label: "立哨警備中", badge: "🛡️" },
 ];
 
 export function isSignageId(id: string): id is SignageId {
