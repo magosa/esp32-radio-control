@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { appAlert, openScenes, renameProject, waitSaved } from "./helpers";
+import { appAlert, openScenes, openSeeded, renameProject, seedMap, waitSaved } from "./helpers";
 
 test.describe.configure({ mode: "serial" });
 
@@ -19,13 +19,16 @@ async function addMap(page: Page, name?: string, copyFrom?: string) {
   }
 }
 
-test("adds maps up to 8, then the add button is disabled with a visible reason", async ({ page }) => {
-  await openScenes(page);
-  while ((await tabs(page).count()) < 8) await addMap(page);
-  await expect(tabs(page)).toHaveCount(8);
-  await expect(page.getByRole("button", { name: "マップを追加" })).toBeDisabled();
-  await expect(page.getByText("マップは最大8枚です")).toBeVisible();
+test("adds and saves a ninth map and a scenario beyond eight", async ({ page }) => {
+  await openSeeded(page, Array.from({ length: 8 }, (_, i) => seedMap({ id: `existing-${i}`, name: `既存${i}` })));
+  await addMap(page, "9枚目");
+  await expect(tabs(page)).toHaveCount(9);
+  await page.getByRole("button", { name: "テストシナリオ集" }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "マップとして追加" }).click();
+  await expect(tabs(page)).toHaveCount(10);
   await waitSaved(page);
+  await page.reload();
+  await expect(tabs(page)).toHaveCount(10);
 });
 
 test("rename: Enter commits once, Escape cancels, empty is rejected, unchanged saves nothing", async ({ page }) => {

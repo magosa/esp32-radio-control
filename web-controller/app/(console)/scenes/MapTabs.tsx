@@ -5,7 +5,7 @@ import { BookOpen, Pencil, Plus, X } from "lucide-react";
 import { MapBody } from "@/components/mapLayers";
 import { VIEW_BOX } from "@/scene/mapView";
 import { copyMapLayout, createProject } from "@/scene/model";
-import { MAX_MAPS, afterDelete, canAddMap, canDeleteMap, neighbourTab, nextMapName, validateMapName } from "@/scene/mapTabsLogic";
+import { afterDelete, canDeleteMap, neighbourTab, nextMapName, validateMapName } from "@/scene/mapTabsLogic";
 import { SCENARIO_CATALOG, buildScenarioMap } from "@/scene/scenarioLibrary";
 import type { Commit } from "@/scene/sceneSession";
 import type { SceneMap, SceneProject } from "@/scene/types";
@@ -50,7 +50,6 @@ export function MapTabs({ project, activeMapId, onSelect, onDrawNewMap, commit }
 
   const maps = project.maps;
   const ids = maps.map((map) => map.id);
-  const addable = canAddMap(maps.length);
   const deletable = canDeleteMap(maps.length);
 
   const focusTab = (id: string) => requestAnimationFrame(() => tabRefs.current.get(id)?.focus());
@@ -114,7 +113,6 @@ export function MapTabs({ project, activeMapId, onSelect, onDrawNewMap, commit }
   const applyAdd = () => {
     const checked = validateMapName(addName);
     if (!checked.ok) { setDialogError(checked.error); return; }
-    if (!canAddMap(maps.length)) { setDialogError(`マップは最大${MAX_MAPS}枚です`); return; }
     let created: SceneMap;
     if (source === "new") {
       created = { ...createProject("x").maps[0], name: checked.name };
@@ -174,17 +172,15 @@ export function MapTabs({ project, activeMapId, onSelect, onDrawNewMap, commit }
         </div>;
       })}
       <span className={styles.divider} aria-hidden="true" />
-      <button type="button" className={`${consoleStyles.secondary} ${styles.add}`} disabled={!addable}
+      <button type="button" className={`${consoleStyles.secondary} ${styles.add}`}
         onClick={() => openDialog({ kind: "add" })}><Plus aria-hidden="true" />マップを追加</button>
-      <button type="button" className={`${consoleStyles.secondary} ${styles.add}`} disabled={!addable}
+      <button type="button" className={`${consoleStyles.secondary} ${styles.add}`}
         onClick={() => openDialog({ kind: "scenarios" })}><BookOpen aria-hidden="true" />テストシナリオ集</button>
-      {!addable && <span className={styles.limit}>マップは最大{MAX_MAPS}枚です</span>}
     </div>
     {message && <p className={styles.error} role="alert">{message}</p>}
     {dialog?.kind === "scenarios" && <Modal title="テストシナリオ集" onClose={closeDialog}>
       <form onSubmit={(event) => {
         event.preventDefault();
-        if (!canAddMap(maps.length)) { setDialogError(`マップは最大${MAX_MAPS}枚です`); return; }
         let created: SceneMap;
         try {
           created = buildScenarioMap(scenarioId);

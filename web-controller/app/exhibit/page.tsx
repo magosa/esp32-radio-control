@@ -16,6 +16,7 @@ const POLL_MS = 3000;
 // Blank margin around each reference marker, on top of the marker itself, so the picture never competes with it.
 const CLEARANCE_MARGIN_MM = 20;
 const MAX_CLEARANCE_MM = 300;
+const CLEARANCE_SCALE = 5 / 6;
 
 function useLatestProject(): SceneProject | null {
   const [project, setProject] = useState<SceneProject | null>(null);
@@ -81,7 +82,7 @@ function useClearance(markerMm: number): number {
     const parsed = value === null || value.trim() === "" ? NaN : Number(value);
     setOverride(Number.isFinite(parsed) && parsed >= 0 && parsed <= MAX_CLEARANCE_MM ? parsed : null);
   }, []);
-  return override ?? markerMm + 2 * CLEARANCE_MARGIN_MM;
+  return override ?? (markerMm + 2 * CLEARANCE_MARGIN_MM) * CLEARANCE_SCALE;
 }
 
 function Alignment({ poses, scale }: { poses: readonly MeasuredPose[]; scale: number }) {
@@ -130,6 +131,24 @@ export default function ExhibitPage() {
   const now = useNow();
   const scale = useScale();
   const align = useAlign();
+  const [fullscreen, setFullscreen] = useState(false);
+  const [fullscreenError, setFullscreenError] = useState<string | null>(null);
+
+  useEffect(() => {
+    const update = () => setFullscreen(document.fullscreenElement !== null);
+    update();
+    document.addEventListener("fullscreenchange", update);
+    return () => document.removeEventListener("fullscreenchange", update);
+  }, []);
+
+  const enterFullscreen = async () => {
+    try {
+      await document.documentElement.requestFullscreen();
+      setFullscreenError(null);
+    } catch (error) {
+      setFullscreenError(`全画面表示にできませんでした: ${error instanceof Error ? error.message : String(error)}。ブラウザーのF11もお試しください。`);
+    }
+  };
 
   const map: SceneMap | null = useMemo(
     () => project?.maps.find((item) => item.id === exhibit?.session.mapId) ?? null, [project, exhibit?.session.mapId]);
@@ -172,6 +191,10 @@ export default function ExhibitPage() {
           </text>
         )}
       </svg>
+      {!fullscreen && <div className={styles.fullscreenPrompt}>
+        <button type="button" onClick={() => { void enterFullscreen(); }}>展示画面を全画面表示</button>
+        {fullscreenError && <p role="alert">{fullscreenError}</p>}
+      </div>}
     </div>
   );
 }

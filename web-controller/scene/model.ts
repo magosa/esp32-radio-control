@@ -213,18 +213,17 @@ export function validateProject(value: unknown): SceneProject {
   check(value.schema === SCENE_SCHEMA, `schema must be ${SCENE_SCHEMA}`);
   text(value.name, "project.name");
   if (has(value, "facingTurns")) check(typeof value.facingTurns === "boolean", "project.facingTurns must be boolean");
-  check(Array.isArray(value.maps) && value.maps.length >= 1 && value.maps.length <= 8, "maps must contain 1..8 maps");
+  check(Array.isArray(value.maps) && value.maps.length >= 1, "maps must contain at least one map");
   const ids = new Set<string>();
   const identifier = (id: unknown, label: string) => {
     check(safeId(id) && !ids.has(id), `${label}.id is invalid or duplicated`);
     ids.add(id);
   };
-  let total = 0;
-  for (const map of value.maps as unknown[]) total = validateMap(map, identifier, total);
+  for (const map of value.maps as unknown[]) validateMap(map, identifier);
   return value as unknown as SceneProject;
 }
 
-function validateMap(map: unknown, identifier: (id: unknown, label: string) => void, total: number): number {
+function validateMap(map: unknown, identifier: (id: unknown, label: string) => void): void {
   check(isObj(map), "map must be an object");
   identifier(map.id, "map");
   text(map.name, "map.name");
@@ -261,6 +260,7 @@ function validateMap(map: unknown, identifier: (id: unknown, label: string) => v
 
   const robotIds = new Set<string>(), controlledDoors = new Set<string>();
   const openings = mergedDoors(layout);
+  let total = 0;
   for (const track of map.tracks as unknown[]) {
     check(isObj(track), "track must be an object");
     identifier(track.id, "track");
@@ -318,7 +318,6 @@ function validateMap(map: unknown, identifier: (id: unknown, label: string) => v
       }
     }
   }
-  return total;
 }
 
 function validateAction(

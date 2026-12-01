@@ -1,5 +1,4 @@
 import { defaultId, type IdFactory } from "./ids";
-import { MAX_MAPS } from "./mapTabsLogic";
 import { validateProject } from "./model";
 import { buildNavigation } from "./navigation";
 import type { SceneMap, SceneProject } from "./types";
@@ -36,7 +35,6 @@ export function parseSceneFile(text: string): ParseResult {
 
 export function appendSceneMaps(draft: SceneProject, maps: readonly SceneMap[], makeId: IdFactory = defaultId): void {
   if (maps.length === 0) throw new Error("追加するマップを選択してください。");
-  if (draft.maps.length + maps.length > MAX_MAPS) throw new Error(`マップは最大${MAX_MAPS}枚です。`);
   const copies = maps.map((source) => {
     const map = structuredClone(source);
     const ids = new Map<string, string>();

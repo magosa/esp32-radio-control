@@ -102,10 +102,17 @@ test("imported copies retain sequences and all internal references even when IDs
   assert.deepEqual(source, projectForSave(before).maps[0]);
 });
 
-test("empty selection and exceeding the map limit do not mutate the project", () => {
+test("empty selection does not mutate the project", () => {
   const project = createProject("current");
   const before = structuredClone(project);
   assert.throws(() => appendSceneMaps(project, []), /選択/);
-  assert.throws(() => appendSceneMaps(project, Array(8).fill(project.maps[0])), /最大8枚/);
   assert.deepEqual(project, before);
+});
+
+test("more than eight maps can be appended, saved and imported", () => {
+  const project = createProject("current");
+  appendSceneMaps(project, Array(10).fill(project.maps[0]));
+  const parsed = parseSceneFile(JSON.stringify(projectForSave(project)));
+  assert.equal(parsed.ok, true);
+  if (parsed.ok) assert.equal(parsed.project.maps.length, 11);
 });
